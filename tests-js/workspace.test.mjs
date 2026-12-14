@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { parseCookies, sameOriginRequest } from "../server/supabase.js";
 import { buildMonitoringAlert, compareSnapshot, cronRequestAuthorized, normalizeSnapshotText, snapshotHash } from "../server/monitoring.js";
 import { alertFromRow, decodeUpload, sourceFromRow, validateAlertReview, validateChange, validateHistoryDelete, validateMonitoring, validateSource } from "../server/workspace.js";
-import { AI_MODEL, AI_MODEL_LABEL, AI_PROVIDER, mergeVerifiedCandidates, selectVerifierSources, verifiedEvidence, verifierPrompt } from "../server/ai-readiness.js";
+import { AI_MODEL, AI_MODEL_LABEL, AI_PROVIDER, mergeVerifiedCandidates, selectVerifierSources, validateAssessments, verifiedEvidence, verifierPrompt } from "../server/ai-readiness.js";
 import { groundedDisplayReview } from "../web/engine.js";
 
 const userId = "11111111-1111-4111-8111-111111111111";
@@ -141,6 +141,20 @@ test("Smart Scan prioritizes deterministic matches, then the newest in-scope sou
   const oldestMatch = { id: "oldest-match" };
   const selected = selectVerifierSources([newest, middle, oldestMatch], [oldestMatch], 2);
   assert.deepEqual(selected.map((source) => source.id), ["oldest-match", "newest"]);
+});
+
+test("AI assessments must cover exactly the supplied source IDs", () => {
+  const sources = [{ id: "a", text: "Under $80" }, { id: "b", text: "About us" }];
+  const a = { sourceId: "a", impact: "affected", confidence: 0.8, evidenceQuote: "Under $80" };
+  const b = { sourceId: "b", impact: "not_affected", confidence: 0.7, evidenceQuote: "" };
+  assert.deepEqual(validateAssessments(sources, [b, a]), [b, a]);
+  assert.throws(() => validateAssessments(sources, [a]), /every requested source/);
+  assert.throws(() => validateAssessments(sources, [a, a]), /duplicate/);
+  assert.throws(() => validateAssessments(sources, [a, { ...b, sourceId: "c" }]), /unexpected/);
+  assert.throws(() => validateAssessments(sources, [{ ...a, evidenceQuote: "invented" }, b]), /without evidence/);
+  assert.throws(() => validateAssessments(sources, [{ ...a, confidence: 1.5 }, b]), /invalid assessment/);
+  assert.throws(() => validateAssessments([{ id: "a", text: "x".repeat(1600) + " Under $80" }], [a]), /without evidence/);
+  assert.throws(() => mergeVerifiedCandidates({ deterministicCandidates: [], aiReviewSources: sources, assessments: [a], corpusSize: 2 }), /every requested source/);
 });
 
 test("AI evidence must be an exact source-backed quote", () => {
