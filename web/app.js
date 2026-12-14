@@ -1,4 +1,4 @@
-import { groundedDisplayReview, scanAssets } from "/engine.js";
+import { groundedDisplayReview, normalizeChangeValue, scanAssets } from "/engine.js";
 
 const sourceTypeLabels = {
   webpage: "Webpage",
@@ -80,16 +80,16 @@ function createId() {
   return globalThis.crypto?.randomUUID?.() || `source-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-function scanCurrent() {
-  if (!currentChange || !sources.length) return emptyResult();
-  scanAssets({ assets: [], product: currentChange.company, plan: currentChange.product, kind: currentChange.kind, oldValue: currentChange.newValue });
+function scanCurrent(change = currentChange) {
+  if (!change || !sources.length) return emptyResult();
+  normalizeChangeValue(change.newValue, change.kind, "new");
   return { ...scanAssets({
     assets: sources,
-    product: currentChange.company,
-    plan: currentChange.product,
-    kind: currentChange.kind,
-    oldValue: currentChange.oldValue,
-  }), scanMode: "deterministic", aiStatus: "not_requested" };
+    product: change.company,
+    plan: change.product,
+    kind: change.kind,
+    oldValue: change.oldValue,
+  }), corpusSize: sources.length, scanMode: "deterministic", aiStatus: "not_requested" };
 }
 
 function selectedScanMode() {
@@ -108,10 +108,10 @@ function updateScanModeAvailability() {
     : "Sign in to use Smart Scan. Deterministic scanning remains available in browser demo mode.";
 }
 
-async function runSmartScan(scanId) {
+async function runSmartScan(scanId, change) {
   const data = await apiRequest("/api/analyze", {
     method: "POST",
-    body: JSON.stringify({ scanId, change: currentChange }),
+    body: JSON.stringify({ scanId, change }),
   });
   return data.result;
 }
@@ -312,11 +312,12 @@ function renderReview() {
   const fallbackNote = currentResult.scanMode === "deterministic_fallback"
     ? `<div class="capability-note"><strong>Deterministic safety net used:</strong> ${escapeHtml(currentResult.message || "Smart verification was temporarily unavailable.")}</div>`
     : "";
+  const snapshotNote = `<div class="capability-note"><strong>Point-in-time review:</strong> Results reflect the evidence at scan time. Run a new scan to evaluate newly added or updated sources.</div>`;
   const coverage = currentResult.coverage;
   const coverageNote = currentResult.aiStatus === "partial" && coverage
     ? `<div class="capability-note"><strong>Partial AI coverage:</strong> ${escapeHtml(String(coverage.aiAssessed))} of ${escapeHtml(String(coverage.deterministicScanned))} scanned sources received AI review. ${coverage.sourceLimitReached ? "Additional sources exceeded the 40-source limit. " : ""}${coverage.aiTruncatedSources ? "Some excerpts were truncated. " : ""}Unreviewed evidence has not been cleared.</div>`
     : "";
-  $("#review-list").innerHTML = fallbackNote + coverageNote + (count ? currentResult.candidates.map((candidate) => {
+  $("#review-list").innerHTML = snapshotNote + fallbackNote + coverageNote + (count ? currentResult.candidates.map((candidate) => {
     const url = safeUrl(candidate.url);
     const ai = groundedDisplayReview(candidate);
     const label = ai?.impact === "affected" ? "Affected" : ai?.impact === "uncertain" ? "Check needed" : "Needs review";
@@ -537,7 +538,7 @@ document.addEventListener("click", async (event) => {
     const item = historyItems.find((entry) => entry.id === historyButton.dataset.openHistory);
     if (!item) return;
     currentChange = { ...item.change };
-    currentResult = item.result || emptyResult();
+    currentResult = { ...(item.result || emptyResult()), corpusSize: item.result?.corpusSize ?? item.corpusSize };
     currentHistoryId = item.id;
     hasRunScan = true;
     setChangeForm(currentChange);
@@ -577,7 +578,7 @@ document.addEventListener("click", async (event) => {
     const alert = monitoringAlerts.find((item) => item.id === openAlertButton.dataset.openAlert);
     if (!alert?.result?.change) return;
     currentChange = { ...alert.result.change };
-    currentResult = { ...alert.result, scanMode: "automatic_deterministic" };
+    currentResult = { ...alert.result, corpusSize: 1, scanMode: "automatic_deterministic" };
     currentHistoryId = null;
     hasRunScan = true;
     setChangeForm(currentChange);
@@ -633,7 +634,6 @@ document.addEventListener("click", async (event) => {
       monitoringHistory.unshift(data.snapshot);
       if (data.alert) monitoringAlerts.unshift(data.alert);
       activities = activitiesFromWorkspace();
-      if (hasRunScan) currentResult = scanCurrent();
       renderAll();
     } catch (error) {
       $("#capability-note").innerHTML = `<strong>The page check failed.</strong> ${escapeHtml(error.message)}`;
@@ -658,8 +658,7 @@ document.addEventListener("click", async (event) => {
   sources = sources.filter((source) => source.id !== removeButton.dataset.removeSource);
   monitoringHistory = monitoringHistory.filter((item) => item.sourceId !== removeButton.dataset.removeSource);
   monitoringAlerts = monitoringAlerts.filter((item) => item.sourceId !== removeButton.dataset.removeSource);
-  if (!sources.length) { hasRunScan = false; currentResult = emptyResult(); }
-  else if (hasRunScan) currentResult = scanCurrent();
+  // Saved reviews retain their original evidence snapshot until a new scan is run.
   activities.unshift({ title: "Evidence removed", detail: removed?.title || "Source", time: "Just now" });
   renderAll();
 });
@@ -709,7 +708,6 @@ $("#source-form").addEventListener("submit", async (event) => {
     }
     source = await saveSource(source);
     sources.push({ ...source, text: source.text.slice(0, 200_000) });
-    if (hasRunScan) currentResult = scanCurrent();
     if (sources.length === 1) {
       $("#change-company").value = source.product;
       $("#change-product").value = source.plan;
@@ -760,8 +758,8 @@ $("#change-form").addEventListener("submit", async (event) => {
   if (scanInFlight) return;
   scanInFlight = true;
   const scanId = createId();
-  const previous = { change: currentChange, result: currentResult, historyId: currentHistoryId, hasRun: hasRunScan };
-  currentChange = {
+  const scanUser = cloudState.user?.id ?? null;
+  const change = {
     company: $("#change-company").value.trim(), product: $("#change-product").value.trim(),
     kind: $("#change-kind").value, oldValue: $("#change-old").value.trim(),
     newValue: $("#change-new").value.trim(), status: $("#change-status").value,
@@ -772,9 +770,13 @@ $("#change-form").addEventListener("submit", async (event) => {
     ? "<strong>Smart Scan running.</strong> Reviewing the bounded in-scope evidence and validating every AI quote against the saved source."
     : "<strong>Deterministic scan running.</strong> Checking normalized values inside the selected company and product scope.";
   try {
-    currentResult = selectedScanMode() === "smart" && usingCloud() ? await runSmartScan(scanId) : scanCurrent();
+    const result = selectedScanMode() === "smart" && usingCloud() ? await runSmartScan(scanId, change) : scanCurrent(change);
+    if ((cloudState.user?.id ?? null) !== scanUser) return;
+    const historyItem = await saveChange(change, result, scanId);
+    if ((cloudState.user?.id ?? null) !== scanUser) return;
+    currentChange = change;
+    currentResult = result;
     hasRunScan = true;
-    const historyItem = await saveChange(currentChange, currentResult, scanId);
     historyItems.unshift(historyItem);
     currentHistoryId = historyItem.id;
     activities.unshift({
@@ -785,10 +787,7 @@ $("#change-form").addEventListener("submit", async (event) => {
     renderAll();
     showView("review");
   } catch (error) {
-    currentChange = previous.change;
-    currentResult = previous.result;
-    currentHistoryId = previous.historyId;
-    hasRunScan = previous.hasRun;
+    if ((cloudState.user?.id ?? null) !== scanUser) return;
     renderAll();
     $("#scenario-note").innerHTML = `<strong>Scan not saved.</strong> ${escapeHtml(error.message)}`;
   } finally {
