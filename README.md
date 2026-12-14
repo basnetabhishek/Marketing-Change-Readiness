@@ -47,10 +47,12 @@ Never place a Supabase service-role key in the browser or commit it to the repos
 2. The deterministic engine finds literal and normalized old-value matches.
 3. The server loads up to 40 most recently saved in-scope sources. It prioritizes deterministic matches, then fills the remaining slots with the newest sources, up to eight total excerpts.
 4. Groq's schema-constrained verifier performs contextual claim review on those selected excerpts and classifies each as affected, not affected, or uncertain. It must return an exact quote for any source it flags.
-5. The server checks every returned quote against the saved source text. Unsupported AI-only results are discarded; deterministic matches are never removed by an AI disagreement.
-6. The generation ID, model, token usage, result, and error state are saved per user. If AI is unavailable, the scan returns the deterministic safety net instead of failing.
+5. The server requires exactly one assessment per supplied source ID and validates flagged quotes against the excerpt actually sent. Missing, duplicate, unexpected, invalid or unsupported assessments trigger the deterministic fallback; deterministic matches are never removed by AI disagreement.
+6. The generation ID, model, token usage, result, and error state are saved per user. AI-only failures return the deterministic safety net; invalid inputs and workspace/persistence failures return explicit errors.
 
 Smart Scan uses Groq's production `openai/gpt-oss-20b` model and sends at most eight compact in-scope evidence excerpts. Source text is labeled as untrusted evidence, model output is schema-validated, and returned quotes are checked against the original saved text. The current production workflow does **not** generate embeddings or perform vector retrieval; the `source_embeddings` table is reserved for a future retrieval implementation and is not populated or queried by Smart Scan. Groq's free plan is rate-limited; when the limit is unavailable or exhausted, the app returns the deterministic safety net instead of blocking the scan.
+
+Smart Scan reports its coverage: up to 40 sources receive deterministic scanning, up to eight receive AI review, and each AI excerpt is capped at 1,600 characters. If sources or text were omitted, the result is marked partial; the review-reduction metric is withheld for partial or fallback scans. A zero-candidate result does not establish that all marketing claims are unaffected.
 
 ## What the evaluation measures
 
@@ -59,7 +61,7 @@ Smart Scan uses Groq's production `openai/gpt-oss-20b` model and sends at most e
 - **Candidate count:** the average review queue per change.
 - **Manual review reduction:** the share of the corpus excluded from review versus checking every asset.
 
-The evaluation corpus contains ten labeled assets and three change events; it is a reproducible demonstration, not evidence of production-wide performance.
+The evaluation compares exact/keyword retrieval with scoped deterministic retrieval on ten labeled synthetic assets and three change events. It does not measure live LLM classification accuracy, semantic recall, hallucination rate, or production performance. The review-reduction metric is a candidate-queue reduction, not measured labor savings.
 
 Metrics are micro-averaged across change events; candidate count and review reduction are event averages. Labels are in `src/marketing_change_readiness/datasets/labels.json`, separate from the retrieval logic.
 

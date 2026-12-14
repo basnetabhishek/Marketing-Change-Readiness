@@ -188,7 +188,7 @@ function renderHistory() {
       return `<article class="history-item">
         <button class="history-open" type="button" data-open-history="${escapeHtml(item.id)}">
           <div><time>${escapeHtml(formatDate(item.createdAt))}</time><h3>${escapeHtml(change.company)} · ${escapeHtml(change.product)}</h3><p>${escapeHtml(change.oldValue)} → ${escapeHtml(change.newValue)} · ${escapeHtml(change.status === "approved" ? "Approved change" : "Scenario")}</p></div>
-          <div class="history-metrics"><span><strong>${Number(result.candidateCount) || 0}</strong>Candidates</span><span><strong>${percentage(Number(result.reviewReduction) || 0)}</strong>${escapeHtml(method)}</span></div>
+          <div class="history-metrics"><span><strong>${Number(result.candidateCount) || 0}</strong>Candidates</span><span><strong>${percentage(result.reviewReduction)}</strong>${escapeHtml(method)}</span></div>
         </button>
         <button class="row-action danger history-delete" type="button" data-delete-history="${escapeHtml(item.id)}" aria-label="Delete saved scan for ${escapeHtml(change.company)} ${escapeHtml(change.product)}">Delete scan</button>
       </article>`;
@@ -280,14 +280,16 @@ function highlightedClaim(text, evidence) {
 
 function renderReview() {
   const count = hasRunScan ? currentResult.candidateCount : 0;
-  const excluded = sources.length - count;
+  const scanned = currentResult.corpusSize ?? sources.length;
+  const incomplete = currentResult.aiStatus === "partial" || currentResult.scanMode === "deterministic_fallback";
+  const excluded = Math.max(0, scanned - count);
   $("#review-count").textContent = count;
   $("#review-reduction").textContent = hasRunScan ? percentage(currentResult.reviewReduction) : "—";
   $("#review-context").textContent = hasRunScan ? `${currentChange.oldValue} → ${currentChange.newValue}` : "No scan yet";
   const method = currentResult.scanMode === "ai_assisted" ? "Smart Scan" : currentResult.scanMode === "deterministic_fallback" ? "Safe fallback" : "Deterministic";
   $("#review-method").textContent = hasRunScan ? method : "—";
   $("#review-subtitle").textContent = hasRunScan
-    ? `${count} of ${sources.length} sources may still reference ${currentChange.oldValue}.`
+    ? `${count} candidate${count === 1 ? "" : "s"} found among ${scanned} scanned sources for ${currentChange.oldValue}.`
     : "Add evidence and run a change event to create a review queue.";
   $("#nav-review-count").textContent = count;
   $("#nav-review-count").hidden = count === 0;
@@ -298,7 +300,7 @@ function renderReview() {
     ? currentResult.scanMode === "ai_assisted" ? `${count} evidence-verified candidate${count === 1 ? "" : "s"}` : `${count} deterministic match${count === 1 ? "" : "es"}`
     : "No scan run yet";
   $("#metric-reduction").textContent = hasRunScan ? percentage(currentResult.reviewReduction) : "—";
-  $("#metric-excluded").textContent = hasRunScan ? `${excluded} source${excluded === 1 ? "" : "s"} excluded` : "Waiting for evidence";
+  $("#metric-excluded").textContent = hasRunScan ? incomplete ? "Coverage incomplete — review remaining evidence" : `${excluded} source${excluded === 1 ? "" : "s"} not flagged` : "Waiting for evidence";
   $("#export-review").disabled = !hasRunScan;
 
   if (!hasRunScan) {
@@ -308,12 +310,16 @@ function renderReview() {
   const fallbackNote = currentResult.scanMode === "deterministic_fallback"
     ? `<div class="capability-note"><strong>Deterministic safety net used:</strong> ${escapeHtml(currentResult.message || "Smart verification was temporarily unavailable.")}</div>`
     : "";
-  $("#review-list").innerHTML = fallbackNote + (count ? currentResult.candidates.map((candidate) => {
+  const coverage = currentResult.coverage;
+  const coverageNote = currentResult.aiStatus === "partial" && coverage
+    ? `<div class="capability-note"><strong>Partial AI coverage:</strong> ${escapeHtml(String(coverage.aiAssessed))} of ${escapeHtml(String(coverage.deterministicScanned))} scanned sources received AI review. ${coverage.sourceLimitReached ? "Additional sources exceeded the 40-source limit. " : ""}${coverage.aiTruncatedSources ? "Some excerpts were truncated. " : ""}Unreviewed evidence has not been cleared.</div>`
+    : "";
+  $("#review-list").innerHTML = fallbackNote + coverageNote + (count ? currentResult.candidates.map((candidate) => {
     const url = safeUrl(candidate.url);
     const ai = groundedDisplayReview(candidate);
     const label = ai?.impact === "affected" ? "Affected" : ai?.impact === "uncertain" ? "Check needed" : "Needs review";
     const retrieval = Array.isArray(candidate.retrieval) ? candidate.retrieval : ["deterministic"];
-    const retrievalTags = retrieval.map((item) => `<span class="retrieval-tag">${escapeHtml(item === "ai_review" ? "AI contextual review" : "Deterministic rule")}</span>`).join("");
+    const retrievalTags = retrieval.map((item) => `<span class="retrieval-tag">${escapeHtml(["ai_review", "semantic"].includes(item) ? "AI contextual review" : "Deterministic rule")}</span>`).join("");
     const explanation = ai ? `<p class="ai-explanation"><strong>Why:</strong> ${escapeHtml(ai.explanation || "Evidence requires human confirmation.")}${ai.recommendedAction ? `<br /><strong>Next:</strong> ${escapeHtml(ai.recommendedAction)}` : ""}</p>` : "";
     const deterministicConfidence = ai?.confidenceSource === "deterministic";
     const sideValue = deterministicConfidence ? "Confirmed" : ai ? percentage(ai.confidence) : candidate.evidence;
@@ -322,7 +328,7 @@ function renderReview() {
       <div><span class="status-pill warning">${escapeHtml(label)}</span><h3>${escapeHtml(candidate.title)}</h3><p class="claim">“${highlightedClaim(candidate.text, candidate.evidence)}”</p><p class="source-meta">${escapeHtml(candidate.product)} · ${escapeHtml(candidate.plan || "All products")} · ${escapeHtml(candidate.mode)}</p><div class="retrieval-tags">${retrievalTags}</div>${explanation}</div>
       <div class="review-side"><strong>${escapeHtml(sideValue)}</strong><span>${escapeHtml(sideLabel)}</span>${url ? `<a href="${url}" target="_blank" rel="noopener noreferrer">Open evidence ↗</a>` : '<span class="snapshot-label">Saved snapshot</span>'}</div>
     </article>`;
-  }).join("") : `<div class="empty-review"><strong>Scan complete—no matches.</strong><br />${currentResult.scanMode === "ai_assisted" ? "No in-scope evidence expressed or implied the old claim." : "None of the in-scope evidence contained the old claim."}</div>`);
+  }).join("") : `<div class="empty-review"><strong>No candidates found in the scanned evidence.</strong><br />${incomplete ? "Coverage was incomplete; this does not establish that all claims are unaffected." : "No matches were identified by the selected scan method. Human review may still be necessary."}</div>`);
 }
 
 function renderAll() {
@@ -437,7 +443,7 @@ async function saveSource(source) {
 }
 
 async function saveChange(change, result, id = createId()) {
-  const item = { id, change, result, corpusSize: sources.length, createdAt: new Date().toISOString() };
+  const item = { id, change, result, corpusSize: result.corpusSize ?? sources.length, createdAt: new Date().toISOString() };
   if (!usingCloud()) return item;
   const data = await apiRequest("/api/workspace", { method: "POST", body: JSON.stringify({ action: "saveChange", ...item }) });
   return data.item;
@@ -783,7 +789,7 @@ $("#change-form").addEventListener("submit", async (event) => {
 
 $("#export-review").addEventListener("click", () => {
   if (!hasRunScan) return;
-  const report = { generated_at: new Date().toISOString(), change: currentChange, corpus_size: sources.length, ...currentResult };
+  const report = { generated_at: new Date().toISOString(), change: currentChange, corpus_size: currentResult.corpusSize ?? sources.length, ...currentResult };
   const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
   const link = document.createElement("a");
   const objectUrl = URL.createObjectURL(blob);
