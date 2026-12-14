@@ -4,16 +4,16 @@ from decimal import Decimal
 from .models import ChangeKind, NormalizedValue
 
 _PRICE_PATTERNS = (
-    re.compile(r"\$\s*(\d+(?:\.\d{1,2})?)"),
-    re.compile(r"\b(\d+(?:\.\d{1,2})?)\s*(?:usd|dollars?)\b", re.I),
+    re.compile(r"\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?!\d|[.,]\d)"),
+    re.compile(r"(?<![\d.,])\b((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)\s*(?:usd|dollars?)\b", re.I),
 )
 _PROMOTION_PATTERNS = (
-    re.compile(r"\b(\d+(?:\.\d+)?)\s*%"),
-    re.compile(r"\b(\d+(?:\.\d+)?)\s*percent\b", re.I),
+    re.compile(r"(?<![\d.,])\b(\d+(?:\.\d+)?)\s*%"),
+    re.compile(r"(?<![\d.,])\b(\d+(?:\.\d+)?)\s*percent\b", re.I),
 )
 _NUMBER = r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)"
 _TRIAL_PATTERNS = tuple(
-    re.compile(rf"\b{_NUMBER}\s*[- ]?{unit}s?\b", re.I)
+    re.compile(rf"(?<![\d.,])\b{_NUMBER}\s*[- ]?{unit}s?\b", re.I)
     for unit in ("day", "week", "month")
 )
 _WRITTEN_NUMBERS = {
@@ -28,7 +28,7 @@ def extract_values(text: str, kind: ChangeKind) -> set[NormalizedValue]:
     results: set[NormalizedValue] = set()
     if kind == "price":
         for pattern in _PRICE_PATTERNS:
-            results.update(NormalizedValue(kind, Decimal(match.group(1)), "usd") for match in pattern.finditer(text))
+            results.update(NormalizedValue(kind, Decimal(match.group(1).replace(",", "")), "usd") for match in pattern.finditer(text))
     elif kind == "promotion":
         for pattern in _PROMOTION_PATTERNS:
             results.update(NormalizedValue(kind, Decimal(match.group(1)), "percent") for match in pattern.finditer(text))

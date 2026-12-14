@@ -39,6 +39,7 @@ let monitoringHistory = [];
 let monitoringAlerts = [];
 let monitoringPreferences = { emailAlertsEnabled: false, emailAlertsAvailable: false };
 let monitoringRefreshInFlight = false;
+let scanInFlight = false;
 let authMode = "signin";
 let cloudState = { configured: false, user: null, demo: false, ready: false };
 
@@ -259,7 +260,7 @@ function renderSources() {
   const products = uniqueValues(sources.map((source) => source.plan));
   $("#company-options").innerHTML = companies.map((value) => `<option value="${escapeHtml(value)}"></option>`).join("");
   $("#product-options").innerHTML = products.map((value) => `<option value="${escapeHtml(value)}"></option>`).join("");
-  $("#run-scan").disabled = sources.length === 0;
+  $("#run-scan").disabled = scanInFlight || sources.length === 0;
   updateScenarioNote();
 }
 
@@ -756,7 +757,10 @@ $("#change-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!sources.length) { $("#scenario-note").innerHTML = "<strong>Add evidence first.</strong> At least one ready source is required before running a scan."; return; }
   const button = $("#run-scan");
+  if (scanInFlight) return;
+  scanInFlight = true;
   const scanId = createId();
+  const previous = { change: currentChange, result: currentResult, historyId: currentHistoryId, hasRun: hasRunScan };
   currentChange = {
     company: $("#change-company").value.trim(), product: $("#change-product").value.trim(),
     kind: $("#change-kind").value, oldValue: $("#change-old").value.trim(),
@@ -781,8 +785,14 @@ $("#change-form").addEventListener("submit", async (event) => {
     renderAll();
     showView("review");
   } catch (error) {
-    $("#scenario-note").innerHTML = `<strong>Check the current claim.</strong> ${escapeHtml(error.message)}`;
+    currentChange = previous.change;
+    currentResult = previous.result;
+    currentHistoryId = previous.historyId;
+    hasRunScan = previous.hasRun;
+    renderAll();
+    $("#scenario-note").innerHTML = `<strong>Scan not saved.</strong> ${escapeHtml(error.message)}`;
   } finally {
+    scanInFlight = false;
     button.disabled = sources.length === 0;
     button.firstChild.textContent = "Run readiness scan ";
   }

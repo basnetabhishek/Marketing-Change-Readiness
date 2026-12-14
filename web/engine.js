@@ -4,19 +4,19 @@ const NUMBER_WORDS = {
 };
 
 const durationPatterns = [
-  /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)\s*[- ]?days?\b/gi,
-  /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)\s*[- ]?weeks?\b/gi,
-  /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)\s*[- ]?months?\b/gi,
+  /(?<![\d.,])\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)\s*[- ]?days?\b/gi,
+  /(?<![\d.,])\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)\s*[- ]?weeks?\b/gi,
+  /(?<![\d.,])\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)\s*[- ]?months?\b/gi,
 ];
 
 const patterns = {
-  price: [/\$\s*(\d+(?:\.\d{1,2})?)/gi, /\b(\d+(?:\.\d{1,2})?)\s*(?:usd|dollars?)\b/gi],
-  promotion: [/\b(\d+(?:\.\d+)?)\s*%/gi, /\b(\d+(?:\.\d+)?)\s*percent\b/gi],
+  price: [/\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?!\d|[.,]\d)/gi, /(?<![\d.,])\b((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)\s*(?:usd|dollars?)\b/gi],
+  promotion: [/(?<![\d.,])\b(\d+(?:\.\d+)?)\s*%/gi, /(?<![\d.,])\b(\d+(?:\.\d+)?)\s*percent\b/gi],
   trial: durationPatterns,
   intro_apr: durationPatterns,
 };
 
-const numberValue = (raw) => Number(NUMBER_WORDS[raw.toLowerCase()] ?? raw);
+const numberValue = (raw) => Number(NUMBER_WORDS[raw.toLowerCase()] ?? raw.replace(/,/g, ""));
 
 export function extractValues(text, kind) {
   if (!Object.hasOwn(patterns, kind)) throw new Error(`Unsupported change type: ${kind}`);

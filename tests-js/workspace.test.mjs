@@ -5,7 +5,7 @@ import { parseCookies, sameOriginRequest } from "../server/supabase.js";
 import { buildMonitoringAlert, compareSnapshot, cronRequestAuthorized, normalizeSnapshotText, snapshotHash } from "../server/monitoring.js";
 import { alertFromRow, decodeUpload, sourceFromRow, validateAlertReview, validateChange, validateHistoryDelete, validateMonitoring, validateSource } from "../server/workspace.js";
 import { AI_MODEL, AI_MODEL_LABEL, AI_PROVIDER, mergeVerifiedCandidates, selectVerifierSources, validateAssessments, verifiedEvidence, verifierPrompt } from "../server/ai-readiness.js";
-import { groundedDisplayReview, normalizeChangeValue } from "../web/engine.js";
+import { groundedDisplayReview, normalizeChangeValue, extractValues, scanAssets } from "../web/engine.js";
 
 const userId = "11111111-1111-4111-8111-111111111111";
 const rowId = "22222222-2222-4222-8222-222222222222";
@@ -55,6 +55,14 @@ test("change validation keeps only supported deterministic kinds", () => {
   assert.equal(normalizeChangeValue("eighteen months", "intro_apr"), 540);
   assert.throws(() => normalizeChangeValue("1.99% APR", "intro_apr"), /recognizable/);
   assert.equal(normalizeChangeValue("$79 or 79 dollars", "price"), 79);
+});
+
+test("numeric normalization does not match partial prices or fractional durations", () => {
+  assert.equal(normalizeChangeValue("$1,000.50", "price"), 1000.5);
+  assert.equal(normalizeChangeValue("1,000.50 dollars", "price"), 1000.5);
+  assert.deepEqual(extractValues("$79.999", "price"), []);
+  assert.deepEqual(extractValues("1.5 months", "trial"), []);
+  assert.equal(scanAssets({ assets: [{ id: "a", product: "Acme", plan: "Pro", text: "Price is $1,000." }], product: "Acme", plan: "Pro", kind: "price", oldValue: "$1" }).candidateCount, 0);
 });
 
 test("uploads enforce supported types and the 2 MB boundary", () => {
