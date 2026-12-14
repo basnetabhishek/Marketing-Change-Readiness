@@ -25,7 +25,7 @@ Marketing Change Readiness
 |
 +-- v0.5  Evidence-constrained Smart Scan
 |   +-- Groq structured verification with deterministic fallback
-|   +-- Semantic claim detection across bounded in-scope evidence
+|   +-- LLM contextual claim verification over bounded in-scope excerpts (not vector retrieval)
 |   +-- Exact-quote validation and grounded explanations
 |   `-- Private AI-generation records and usage metadata
 |
