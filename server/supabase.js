@@ -14,7 +14,9 @@ export function parseCookies(header = "") {
     if (separator < 0) return cookies;
     const key = item.slice(0, separator).trim();
     const value = item.slice(separator + 1).trim();
-    if (key) cookies[key] = decodeURIComponent(value);
+    if (key && !["__proto__", "constructor", "prototype"].includes(key)) {
+      try { cookies[key] = decodeURIComponent(value); } catch { /* Ignore malformed cookie values. */ }
+    }
     return cookies;
   }, {});
 }
@@ -144,14 +146,29 @@ export function json(res, status, body) {
 }
 
 export async function readJson(req, limit = 4_000_000) {
-  if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)) return req.body;
-  if (typeof req.body === "string") return JSON.parse(req.body || "{}");
-  let size = 0;
-  const chunks = [];
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) throw new Error("Request is too large.");
-    chunks.push(chunk);
+  const assertSize = size => {
+    if (size > limit) throw Object.assign(new Error("Request is too large."), { statusCode: 413 });
+  };
+  const declared = Number(req.headers?.["content-length"]);
+  if (Number.isFinite(declared)) assertSize(declared);
+  let body;
+  if (Buffer.isBuffer(req.body) || typeof req.body === "string") {
+    assertSize(Buffer.byteLength(req.body));
+    body = JSON.parse(req.body.toString() || "{}");
+  } else if (req.body !== undefined && req.body !== null) {
+    assertSize(Buffer.byteLength(JSON.stringify(req.body)));
+    body = req.body;
+  } else {
+    let size = 0;
+    const chunks = [];
+    for await (const chunk of req) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      size += bytes.length;
+      assertSize(size);
+      chunks.push(bytes);
+    }
+    body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
   }
-  return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("Expected a JSON object.");
+  return body;
 }

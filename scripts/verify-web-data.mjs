@@ -36,6 +36,8 @@ const extractedPage = extractReadableText('<title>Offer</title><script>bad()</sc
 if (extractedPage.title !== "Offer" || extractedPage.text.includes("bad()") || extractedPage.text.includes("15 months") || !extractedPage.text.includes("25 percent") || !extractedPage.text.includes("&#x110000;")) {
   throw new Error("Webpage evidence extraction failed its inert-text check");
 }
+const hiddenVoid = extractReadableText('<img aria-hidden="true" src="icon.svg"><embed src="x"><input hidden><main>Our plan costs $79.</main>');
+if (!hiddenVoid.text.includes("Our plan costs $79.")) throw new Error("Hidden void elements swallowed following visible evidence.");
 for (const address of ["127.0.0.1", "10.0.0.1", "100.64.0.1", "169.254.169.254", "0:0:0:0:0:0:0:1", "fc00::1", "fe80::1", "::ffff:7f00:1"]) {
   if (!isPrivateAddress(address)) throw new Error(`Private address was not blocked: ${address}`);
 }
@@ -115,11 +117,11 @@ if (!aiMigration.includes("ai_generations") || !aiMigration.includes("source_emb
 }
 const smartResult = mergeVerifiedCandidates({
   deterministicCandidates: [],
-  semanticCandidates: [{ source: { id: "smart-1", text: "Save about a quarter.", title: "Ad" }, similarity: 0.9 }],
+  aiReviewSources: [{ id: "smart-1", text: "Save about a quarter.", title: "Ad" }],
   assessments: [{ sourceId: "smart-1", impact: "affected", confidence: 0.8, evidenceQuote: "about a quarter", explanation: "Equivalent claim.", recommendedAction: "Review." }],
   corpusSize: 2,
 });
 if (smartResult.candidateCount !== 1 || !verifiedEvidence("Save about a quarter.", "about a quarter")) {
   throw new Error("Smart Scan evidence validation failed");
 }
-console.log("Verified semantic retrieval, evidence-constrained AI results, and persisted generation history.");
+console.log("Verified bounded contextual review, evidence-constrained AI results, and persisted generation history.");

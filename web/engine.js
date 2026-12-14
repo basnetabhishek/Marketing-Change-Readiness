@@ -4,22 +4,22 @@ const NUMBER_WORDS = {
 };
 
 const durationPatterns = [
-  /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)\s*[- ]?days?\b/gi,
-  /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)\s*[- ]?weeks?\b/gi,
-  /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)\s*[- ]?months?\b/gi,
+  /(?<![\d.,])\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)\s*[- ]?days?\b/gi,
+  /(?<![\d.,])\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)\s*[- ]?weeks?\b/gi,
+  /(?<![\d.,])\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)\s*[- ]?months?\b/gi,
 ];
 
 const patterns = {
-  price: [/\$\s*(\d+(?:\.\d{1,2})?)/gi, /\b(\d+(?:\.\d{1,2})?)\s*(?:usd|dollars?)\b/gi],
-  promotion: [/\b(\d+(?:\.\d+)?)\s*%/gi, /\b(\d+(?:\.\d+)?)\s*percent\b/gi],
+  price: [/\$\s*((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)(?!\d|[.,]\d)/gi, /(?<![\d.,])\b((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?)\s*(?:usd|dollars?)\b/gi],
+  promotion: [/(?<![\d.,])\b(\d+(?:\.\d+)?)\s*%/gi, /(?<![\d.,])\b(\d+(?:\.\d+)?)\s*percent\b/gi],
   trial: durationPatterns,
   intro_apr: durationPatterns,
 };
 
-const numberValue = (raw) => Number(NUMBER_WORDS[raw.toLowerCase()] ?? raw);
+const numberValue = (raw) => Number(NUMBER_WORDS[raw.toLowerCase()] ?? raw.replace(/,/g, ""));
 
 export function extractValues(text, kind) {
-  if (!patterns[kind]) throw new Error(`Unsupported change type: ${kind}`);
+  if (!Object.hasOwn(patterns, kind)) throw new Error(`Unsupported change type: ${kind}`);
   const units = kind === "trial" || kind === "intro_apr" ? [1, 7, 30] : patterns[kind].map(() => 1);
   return patterns[kind].flatMap((pattern, index) => {
     pattern.lastIndex = 0;
@@ -38,10 +38,14 @@ export function parseAssets(raw) {
   });
 }
 
+export function normalizeChangeValue(value, kind, label = "old") {
+  const amounts = [...new Set(extractValues(value, kind).map(item => item.amount))];
+  if (amounts.length !== 1 || !Number.isFinite(amounts[0])) throw new Error(`Enter one recognizable ${label} ${kind} value.`);
+  return amounts[0];
+}
+
 export function scanAssets({ assets, product, plan, kind, oldValue }) {
-  const expected = extractValues(oldValue, kind);
-  if (expected.length !== 1) throw new Error(`Enter one recognizable old ${kind} value.`);
-  const target = expected[0].amount;
+  const target = normalizeChangeValue(oldValue, kind);
   const candidates = assets.flatMap((asset) => {
     const sameProduct = asset.product.toLowerCase() === product.trim().toLowerCase();
     const samePlan = !plan.trim() || !asset.plan || asset.plan.toLowerCase() === plan.trim().toLowerCase();

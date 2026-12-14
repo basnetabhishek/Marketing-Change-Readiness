@@ -1,3 +1,5 @@
+import { normalizeChangeValue } from "../web/engine.js";
+
 const SOURCE_TYPES = new Set(["webpage", "file", "email", "paste"]);
 const CHANGE_KINDS = new Set(["intro_apr", "price", "promotion", "trial"]);
 const CHANGE_STATUSES = new Set(["scenario", "approved"]);
@@ -48,7 +50,7 @@ export function validateChange(input = {}, userId) {
     user_id: userId,
     company: text(change.company, 120),
     product: text(change.product, 120),
-    kind: CHANGE_KINDS.has(change.kind) ? change.kind : "promotion",
+    kind: change.kind,
     old_value: text(change.oldValue, 120),
     new_value: text(change.newValue, 120),
     status: CHANGE_STATUSES.has(change.status) ? change.status : "scenario",
@@ -57,6 +59,9 @@ export function validateChange(input = {}, userId) {
   };
   if (!/^[0-9a-f-]{36}$/i.test(row.id || "")) throw new Error("Scan needs a valid identifier.");
   if (!row.company || !row.product || !row.old_value || !row.new_value) throw new Error("The saved scan is missing its change details.");
+  if (!CHANGE_KINDS.has(row.kind)) throw new Error("Unsupported change type.");
+  normalizeChangeValue(row.old_value, row.kind, "old");
+  normalizeChangeValue(row.new_value, row.kind, "new");
   return row;
 }
 
@@ -86,9 +91,12 @@ export function decodeUpload(input = {}) {
     docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   };
   const extension = fileName.split(".").pop()?.toLowerCase();
-  const mimeType = text(input.mimeType, 120) || inferredTypes[extension] || "application/octet-stream";
+  const mimeType = inferredTypes[extension];
   if (!/\.(txt|md|html?|csv|json|pdf|docx)$/i.test(fileName)) throw new Error("Use a TXT, MD, HTML, CSV, JSON, PDF, or DOCX file.");
-  const bytes = Buffer.from(String(input.base64 || ""), "base64");
+  const encoded = String(input.base64 || "");
+  if (encoded.length > Math.ceil(MAX_FILE_BYTES / 3) * 4) throw new Error("Choose a non-empty file no larger than 2 MB.");
+  if (encoded.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(encoded) || /=/.test(encoded.slice(0, -2)) || /=[^=]/.test(encoded)) throw new Error("Invalid file encoding.");
+  const bytes = Buffer.from(encoded, "base64");
   if (!bytes.length || bytes.length > MAX_FILE_BYTES) throw new Error("Choose a non-empty file no larger than 2 MB.");
   if (extension === "pdf" && bytes.subarray(0, 4).toString("ascii") !== "%PDF") throw new Error("The selected file is not a readable PDF.");
   if (extension === "docx") {

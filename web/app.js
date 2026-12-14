@@ -1,4 +1,4 @@
-import { groundedDisplayReview, scanAssets } from "/engine.js";
+import { groundedDisplayReview, normalizeChangeValue, scanAssets } from "/engine.js";
 
 const sourceTypeLabels = {
   webpage: "Webpage",
@@ -39,6 +39,7 @@ let monitoringHistory = [];
 let monitoringAlerts = [];
 let monitoringPreferences = { emailAlertsEnabled: false, emailAlertsAvailable: false };
 let monitoringRefreshInFlight = false;
+let scanInFlight = false;
 let authMode = "signin";
 let cloudState = { configured: false, user: null, demo: false, ready: false };
 
@@ -79,15 +80,16 @@ function createId() {
   return globalThis.crypto?.randomUUID?.() || `source-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-function scanCurrent() {
-  if (!currentChange || !sources.length) return emptyResult();
+function scanCurrent(change = currentChange) {
+  if (!change || !sources.length) return emptyResult();
+  normalizeChangeValue(change.newValue, change.kind, "new");
   return { ...scanAssets({
     assets: sources,
-    product: currentChange.company,
-    plan: currentChange.product,
-    kind: currentChange.kind,
-    oldValue: currentChange.oldValue,
-  }), scanMode: "deterministic", aiStatus: "not_requested" };
+    product: change.company,
+    plan: change.product,
+    kind: change.kind,
+    oldValue: change.oldValue,
+  }), corpusSize: sources.length, scanMode: "deterministic", aiStatus: "not_requested" };
 }
 
 function selectedScanMode() {
@@ -102,14 +104,14 @@ function updateScanModeAvailability() {
   if (!usingCloud() && smart.checked) deterministic.checked = true;
   $$(".scan-mode").forEach((label) => label.classList.toggle("is-selected", label.querySelector("input").checked));
   $("#scan-mode-status").textContent = usingCloud()
-    ? "Smart Scan sends up to 8 in-scope evidence excerpts to Groq, then validates every returned quote against your saved source."
+    ? "Smart Scan sends up to 8 in-scope excerpts to Groq, prioritizing exact matches and then recently saved sources. Returned quotes are checked against saved evidence."
     : "Sign in to use Smart Scan. Deterministic scanning remains available in browser demo mode.";
 }
 
-async function runSmartScan(scanId) {
+async function runSmartScan(scanId, change) {
   const data = await apiRequest("/api/analyze", {
     method: "POST",
-    body: JSON.stringify({ scanId, change: currentChange }),
+    body: JSON.stringify({ scanId, change }),
   });
   return data.result;
 }
@@ -188,7 +190,7 @@ function renderHistory() {
       return `<article class="history-item">
         <button class="history-open" type="button" data-open-history="${escapeHtml(item.id)}">
           <div><time>${escapeHtml(formatDate(item.createdAt))}</time><h3>${escapeHtml(change.company)} · ${escapeHtml(change.product)}</h3><p>${escapeHtml(change.oldValue)} → ${escapeHtml(change.newValue)} · ${escapeHtml(change.status === "approved" ? "Approved change" : "Scenario")}</p></div>
-          <div class="history-metrics"><span><strong>${Number(result.candidateCount) || 0}</strong>Candidates</span><span><strong>${percentage(Number(result.reviewReduction) || 0)}</strong>${escapeHtml(method)}</span></div>
+          <div class="history-metrics"><span><strong>${Number(result.candidateCount) || 0}</strong>Candidates</span><span><strong>${percentage(result.reviewReduction)}</strong>${escapeHtml(method)}</span></div>
         </button>
         <button class="row-action danger history-delete" type="button" data-delete-history="${escapeHtml(item.id)}" aria-label="Delete saved scan for ${escapeHtml(change.company)} ${escapeHtml(change.product)}">Delete scan</button>
       </article>`;
@@ -199,12 +201,12 @@ function renderHistory() {
 function renderWorkspaceChrome() {
   const cloud = usingCloud();
   const monitoredCount = sources.filter((source) => source.monitoringEnabled).length;
-  $("#workspace-status").textContent = cloud ? monitoredCount ? `${monitoredCount} page${monitoredCount === 1 ? "" : "s"} checked daily` : "Saved workspace active" : cloudState.configured ? "Browser demo active" : "Browser workspace ready";
+  $("#workspace-status").textContent = cloud ? monitoredCount ? `${monitoredCount} page${monitoredCount === 1 ? "" : "s"} enrolled in monitoring` : "Saved workspace active" : cloudState.configured ? "Browser demo active" : "Browser workspace ready";
   $("#workspace-mode").textContent = cloud ? "Cloud saved" : "Session only";
   $("#activity-mode").textContent = cloud ? "Saved history" : "This session";
   $("#account-button").textContent = cloud ? "Sign out" : cloudState.configured ? "Sign in" : "Cloud setup pending";
   $("#capability-note").innerHTML = cloud
-    ? "<strong>Automatic monitoring ready:</strong> Public webpage sources can be checked immediately or once each day. Changed pages are retained as timestamped evidence."
+    ? "<strong>Automatic monitoring ready:</strong> Public webpage sources can be checked immediately or enrolled in a daily rolling batch (up to five pages per run across the deployment). Changed pages are retained as timestamped evidence."
     : cloudState.configured
       ? "<strong>Browser demo mode:</strong> This session is not saved. Sign in whenever you want a private, refresh-safe workspace."
       : "<strong>Browser demo mode:</strong> The cloud workspace has not been connected yet, so this session is cleared on refresh.";
@@ -229,13 +231,13 @@ function renderSources() {
       : `<span class="source-url">${reference}</span>`;
     const statusClass = ["Changed", "Check failed"].includes(source.status) ? "warning" : "";
     const monitoringActions = source.sourceType === "webpage" && url
-      ? `<div class="source-actions"><button class="row-action" type="button" data-check-source="${escapeHtml(source.id)}" ${usingCloud() ? "" : "disabled"}>Check now</button><button class="row-action" type="button" data-toggle-monitor="${escapeHtml(source.id)}" data-enabled="${source.monitoringEnabled ? "true" : "false"}" ${usingCloud() ? "" : "disabled"}>${source.monitoringEnabled ? "Pause daily" : "Monitor daily"}</button><button class="row-action danger" type="button" data-remove-source="${escapeHtml(source.id)}" aria-label="Remove ${escapeHtml(source.title)}">Remove</button></div>`
+      ? `<div class="source-actions"><button class="row-action" type="button" data-check-source="${escapeHtml(source.id)}" ${usingCloud() ? "" : "disabled"}>Check now</button><button class="row-action" type="button" data-toggle-monitor="${escapeHtml(source.id)}" data-enabled="${source.monitoringEnabled ? "true" : "false"}" ${usingCloud() ? "" : "disabled"}>${source.monitoringEnabled ? "Pause monitoring" : "Enable monitoring"}</button><button class="row-action danger" type="button" data-remove-source="${escapeHtml(source.id)}" aria-label="Remove ${escapeHtml(source.title)}">Remove</button></div>`
       : `<button class="row-action danger" type="button" data-remove-source="${escapeHtml(source.id)}" aria-label="Remove ${escapeHtml(source.title)}">Remove</button>`;
     return `<tr>
       <td><span class="source-title">${escapeHtml(source.title)}</span>${referenceMarkup}</td>
       <td>${escapeHtml(source.product)}<span class="source-url">${escapeHtml(source.plan || "All products")}</span></td>
       <td>${escapeHtml(source.mode)}</td><td>${escapeHtml(source.lastChecked)}</td>
-      <td><span class="status-pill ${statusClass}">${escapeHtml(source.status)}</span>${source.monitoringEnabled ? '<span class="source-url">Daily monitoring on</span>' : ""}</td>
+      <td><span class="status-pill ${statusClass}">${escapeHtml(source.status)}</span>${source.monitoringEnabled ? '<span class="source-url">Rolling monitoring on</span>' : ""}</td>
       <td>${monitoringActions}</td>
     </tr>`;
   }).join("");
@@ -258,7 +260,7 @@ function renderSources() {
   const products = uniqueValues(sources.map((source) => source.plan));
   $("#company-options").innerHTML = companies.map((value) => `<option value="${escapeHtml(value)}"></option>`).join("");
   $("#product-options").innerHTML = products.map((value) => `<option value="${escapeHtml(value)}"></option>`).join("");
-  $("#run-scan").disabled = sources.length === 0;
+  $("#run-scan").disabled = scanInFlight || sources.length === 0;
   updateScenarioNote();
 }
 
@@ -280,14 +282,16 @@ function highlightedClaim(text, evidence) {
 
 function renderReview() {
   const count = hasRunScan ? currentResult.candidateCount : 0;
-  const excluded = sources.length - count;
+  const scanned = currentResult.corpusSize ?? sources.length;
+  const incomplete = currentResult.aiStatus === "partial" || currentResult.scanMode === "deterministic_fallback";
+  const excluded = Math.max(0, scanned - count);
   $("#review-count").textContent = count;
   $("#review-reduction").textContent = hasRunScan ? percentage(currentResult.reviewReduction) : "—";
   $("#review-context").textContent = hasRunScan ? `${currentChange.oldValue} → ${currentChange.newValue}` : "No scan yet";
   const method = currentResult.scanMode === "ai_assisted" ? "Smart Scan" : currentResult.scanMode === "deterministic_fallback" ? "Safe fallback" : "Deterministic";
   $("#review-method").textContent = hasRunScan ? method : "—";
   $("#review-subtitle").textContent = hasRunScan
-    ? `${count} of ${sources.length} sources may still reference ${currentChange.oldValue}.`
+    ? `${count} candidate${count === 1 ? "" : "s"} found among ${scanned} scanned sources for ${currentChange.oldValue}.`
     : "Add evidence and run a change event to create a review queue.";
   $("#nav-review-count").textContent = count;
   $("#nav-review-count").hidden = count === 0;
@@ -298,7 +302,7 @@ function renderReview() {
     ? currentResult.scanMode === "ai_assisted" ? `${count} evidence-verified candidate${count === 1 ? "" : "s"}` : `${count} deterministic match${count === 1 ? "" : "es"}`
     : "No scan run yet";
   $("#metric-reduction").textContent = hasRunScan ? percentage(currentResult.reviewReduction) : "—";
-  $("#metric-excluded").textContent = hasRunScan ? `${excluded} source${excluded === 1 ? "" : "s"} excluded` : "Waiting for evidence";
+  $("#metric-excluded").textContent = hasRunScan ? incomplete ? "Coverage incomplete — review remaining evidence" : `${excluded} source${excluded === 1 ? "" : "s"} not flagged` : "Waiting for evidence";
   $("#export-review").disabled = !hasRunScan;
 
   if (!hasRunScan) {
@@ -308,12 +312,17 @@ function renderReview() {
   const fallbackNote = currentResult.scanMode === "deterministic_fallback"
     ? `<div class="capability-note"><strong>Deterministic safety net used:</strong> ${escapeHtml(currentResult.message || "Smart verification was temporarily unavailable.")}</div>`
     : "";
-  $("#review-list").innerHTML = fallbackNote + (count ? currentResult.candidates.map((candidate) => {
+  const snapshotNote = `<div class="capability-note"><strong>Point-in-time review:</strong> Results reflect the evidence at scan time. Run a new scan to evaluate newly added or updated sources.</div>`;
+  const coverage = currentResult.coverage;
+  const coverageNote = currentResult.aiStatus === "partial" && coverage
+    ? `<div class="capability-note"><strong>Partial AI coverage:</strong> ${escapeHtml(String(coverage.aiAssessed))} of ${escapeHtml(String(coverage.deterministicScanned))} scanned sources received AI review. ${coverage.sourceLimitReached ? "Additional sources exceeded the 40-source limit. " : ""}${coverage.aiTruncatedSources ? "Some excerpts were truncated. " : ""}Unreviewed evidence has not been cleared.</div>`
+    : "";
+  $("#review-list").innerHTML = snapshotNote + fallbackNote + coverageNote + (count ? currentResult.candidates.map((candidate) => {
     const url = safeUrl(candidate.url);
     const ai = groundedDisplayReview(candidate);
     const label = ai?.impact === "affected" ? "Affected" : ai?.impact === "uncertain" ? "Check needed" : "Needs review";
     const retrieval = Array.isArray(candidate.retrieval) ? candidate.retrieval : ["deterministic"];
-    const retrievalTags = retrieval.map((item) => `<span class="retrieval-tag">${escapeHtml(item === "semantic" ? "Semantic retrieval" : "Deterministic rule")}</span>`).join("");
+    const retrievalTags = retrieval.map((item) => `<span class="retrieval-tag">${escapeHtml(["ai_review", "semantic"].includes(item) ? "AI contextual review" : "Deterministic rule")}</span>`).join("");
     const explanation = ai ? `<p class="ai-explanation"><strong>Why:</strong> ${escapeHtml(ai.explanation || "Evidence requires human confirmation.")}${ai.recommendedAction ? `<br /><strong>Next:</strong> ${escapeHtml(ai.recommendedAction)}` : ""}</p>` : "";
     const deterministicConfidence = ai?.confidenceSource === "deterministic";
     const sideValue = deterministicConfidence ? "Confirmed" : ai ? percentage(ai.confidence) : candidate.evidence;
@@ -322,7 +331,7 @@ function renderReview() {
       <div><span class="status-pill warning">${escapeHtml(label)}</span><h3>${escapeHtml(candidate.title)}</h3><p class="claim">“${highlightedClaim(candidate.text, candidate.evidence)}”</p><p class="source-meta">${escapeHtml(candidate.product)} · ${escapeHtml(candidate.plan || "All products")} · ${escapeHtml(candidate.mode)}</p><div class="retrieval-tags">${retrievalTags}</div>${explanation}</div>
       <div class="review-side"><strong>${escapeHtml(sideValue)}</strong><span>${escapeHtml(sideLabel)}</span>${url ? `<a href="${url}" target="_blank" rel="noopener noreferrer">Open evidence ↗</a>` : '<span class="snapshot-label">Saved snapshot</span>'}</div>
     </article>`;
-  }).join("") : `<div class="empty-review"><strong>Scan complete—no matches.</strong><br />${currentResult.scanMode === "ai_assisted" ? "No in-scope evidence expressed or implied the old claim." : "None of the in-scope evidence contained the old claim."}</div>`);
+  }).join("") : `<div class="empty-review"><strong>No candidates found in the scanned evidence.</strong><br />${incomplete ? "Coverage was incomplete; this does not establish that all claims are unaffected." : "No matches were identified by the selected scan method. Human review may still be necessary."}</div>`);
 }
 
 function renderAll() {
@@ -437,7 +446,7 @@ async function saveSource(source) {
 }
 
 async function saveChange(change, result, id = createId()) {
-  const item = { id, change, result, corpusSize: sources.length, createdAt: new Date().toISOString() };
+  const item = { id, change, result, corpusSize: result.corpusSize ?? sources.length, createdAt: new Date().toISOString() };
   if (!usingCloud()) return item;
   const data = await apiRequest("/api/workspace", { method: "POST", body: JSON.stringify({ action: "saveChange", ...item }) });
   return data.item;
@@ -529,7 +538,7 @@ document.addEventListener("click", async (event) => {
     const item = historyItems.find((entry) => entry.id === historyButton.dataset.openHistory);
     if (!item) return;
     currentChange = { ...item.change };
-    currentResult = item.result || emptyResult();
+    currentResult = { ...(item.result || emptyResult()), corpusSize: item.result?.corpusSize ?? item.corpusSize };
     currentHistoryId = item.id;
     hasRunScan = true;
     setChangeForm(currentChange);
@@ -569,7 +578,7 @@ document.addEventListener("click", async (event) => {
     const alert = monitoringAlerts.find((item) => item.id === openAlertButton.dataset.openAlert);
     if (!alert?.result?.change) return;
     currentChange = { ...alert.result.change };
-    currentResult = { ...alert.result, scanMode: "automatic_deterministic" };
+    currentResult = { ...alert.result, corpusSize: 1, scanMode: "automatic_deterministic" };
     currentHistoryId = null;
     hasRunScan = true;
     setChangeForm(currentChange);
@@ -604,7 +613,7 @@ document.addEventListener("click", async (event) => {
         body: JSON.stringify({ action: "setMonitoring", sourceId: toggleButton.dataset.toggleMonitor, enabled }),
       });
       sources = sources.map((source) => source.id === data.source.id ? data.source : source);
-      activities.unshift({ title: enabled ? "Daily monitoring enabled" : "Daily monitoring paused", detail: data.source.title, time: "Just now" });
+      activities.unshift({ title: enabled ? "Monitoring enabled" : "Monitoring paused", detail: data.source.title, time: "Just now" });
       renderAll();
     } catch (error) {
       toggleButton.disabled = false;
@@ -625,7 +634,6 @@ document.addEventListener("click", async (event) => {
       monitoringHistory.unshift(data.snapshot);
       if (data.alert) monitoringAlerts.unshift(data.alert);
       activities = activitiesFromWorkspace();
-      if (hasRunScan) currentResult = scanCurrent();
       renderAll();
     } catch (error) {
       $("#capability-note").innerHTML = `<strong>The page check failed.</strong> ${escapeHtml(error.message)}`;
@@ -650,8 +658,7 @@ document.addEventListener("click", async (event) => {
   sources = sources.filter((source) => source.id !== removeButton.dataset.removeSource);
   monitoringHistory = monitoringHistory.filter((item) => item.sourceId !== removeButton.dataset.removeSource);
   monitoringAlerts = monitoringAlerts.filter((item) => item.sourceId !== removeButton.dataset.removeSource);
-  if (!sources.length) { hasRunScan = false; currentResult = emptyResult(); }
-  else if (hasRunScan) currentResult = scanCurrent();
+  // Saved reviews retain their original evidence snapshot until a new scan is run.
   activities.unshift({ title: "Evidence removed", detail: removed?.title || "Source", time: "Just now" });
   renderAll();
 });
@@ -701,7 +708,6 @@ $("#source-form").addEventListener("submit", async (event) => {
     }
     source = await saveSource(source);
     sources.push({ ...source, text: source.text.slice(0, 200_000) });
-    if (hasRunScan) currentResult = scanCurrent();
     if (sources.length === 1) {
       $("#change-company").value = source.product;
       $("#change-product").value = source.plan;
@@ -749,8 +755,11 @@ $("#change-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!sources.length) { $("#scenario-note").innerHTML = "<strong>Add evidence first.</strong> At least one ready source is required before running a scan."; return; }
   const button = $("#run-scan");
+  if (scanInFlight) return;
+  scanInFlight = true;
   const scanId = createId();
-  currentChange = {
+  const scanUser = cloudState.user?.id ?? null;
+  const change = {
     company: $("#change-company").value.trim(), product: $("#change-product").value.trim(),
     kind: $("#change-kind").value, oldValue: $("#change-old").value.trim(),
     newValue: $("#change-new").value.trim(), status: $("#change-status").value,
@@ -761,9 +770,13 @@ $("#change-form").addEventListener("submit", async (event) => {
     ? "<strong>Smart Scan running.</strong> Reviewing the bounded in-scope evidence and validating every AI quote against the saved source."
     : "<strong>Deterministic scan running.</strong> Checking normalized values inside the selected company and product scope.";
   try {
-    currentResult = selectedScanMode() === "smart" && usingCloud() ? await runSmartScan(scanId) : scanCurrent();
+    const result = selectedScanMode() === "smart" && usingCloud() ? await runSmartScan(scanId, change) : scanCurrent(change);
+    if ((cloudState.user?.id ?? null) !== scanUser) return;
+    const historyItem = await saveChange(change, result, scanId);
+    if ((cloudState.user?.id ?? null) !== scanUser) return;
+    currentChange = change;
+    currentResult = result;
     hasRunScan = true;
-    const historyItem = await saveChange(currentChange, currentResult, scanId);
     historyItems.unshift(historyItem);
     currentHistoryId = historyItem.id;
     activities.unshift({
@@ -774,8 +787,11 @@ $("#change-form").addEventListener("submit", async (event) => {
     renderAll();
     showView("review");
   } catch (error) {
-    $("#scenario-note").innerHTML = `<strong>Check the current claim.</strong> ${escapeHtml(error.message)}`;
+    if ((cloudState.user?.id ?? null) !== scanUser) return;
+    renderAll();
+    $("#scenario-note").innerHTML = `<strong>Scan not saved.</strong> ${escapeHtml(error.message)}`;
   } finally {
+    scanInFlight = false;
     button.disabled = sources.length === 0;
     button.firstChild.textContent = "Run readiness scan ";
   }
@@ -783,7 +799,7 @@ $("#change-form").addEventListener("submit", async (event) => {
 
 $("#export-review").addEventListener("click", () => {
   if (!hasRunScan) return;
-  const report = { generated_at: new Date().toISOString(), change: currentChange, corpus_size: sources.length, ...currentResult };
+  const report = { generated_at: new Date().toISOString(), change: currentChange, corpus_size: currentResult.corpusSize ?? sources.length, ...currentResult };
   const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
   const link = document.createElement("a");
   const objectUrl = URL.createObjectURL(blob);

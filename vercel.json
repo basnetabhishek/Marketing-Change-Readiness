@@ -11,7 +11,7 @@
       "maxDuration": 10
     },
     "api/workspace.js": {
-      "maxDuration": 20
+      "maxDuration": 30
     },
     "api/monitor.js": {
       "maxDuration": 60
