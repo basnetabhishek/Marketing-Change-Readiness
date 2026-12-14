@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { parseCookies, sameOriginRequest } from "../server/supabase.js";
 import { buildMonitoringAlert, compareSnapshot, cronRequestAuthorized, normalizeSnapshotText, snapshotHash } from "../server/monitoring.js";
 import { alertFromRow, decodeUpload, sourceFromRow, validateAlertReview, validateChange, validateHistoryDelete, validateMonitoring, validateSource } from "../server/workspace.js";
-import { AI_MODEL, AI_MODEL_LABEL, AI_PROVIDER, cosineSimilarity, mergeVerifiedCandidates, rankSemanticSources, verifiedEvidence, verifierPrompt } from "../server/ai-readiness.js";
+import { AI_MODEL, AI_MODEL_LABEL, AI_PROVIDER, mergeVerifiedCandidates, selectVerifierSources, verifiedEvidence, verifierPrompt } from "../server/ai-readiness.js";
 import { groundedDisplayReview } from "../web/engine.js";
 
 const userId = "11111111-1111-4111-8111-111111111111";
@@ -135,11 +135,12 @@ test("history deletion accepts only a saved scan identifier", () => {
   assert.throws(() => validateHistoryDelete("../../../all"), /Invalid history/);
 });
 
-test("semantic ranking orders sources by cosine similarity", () => {
-  const sources = [{ id: "a" }, { id: "b" }];
-  const ranked = rankSemanticSources(sources, new Map([["a", [1, 0]], ["b", [0, 1]]]), [0.9, 0.1], 2);
-  assert.equal(cosineSimilarity([1, 0], [1, 0]), 1);
-  assert.deepEqual(ranked.map((item) => item.source.id), ["a", "b"]);
+test("Smart Scan prioritizes deterministic matches, then the newest in-scope sources", () => {
+  const newest = { id: "newest" };
+  const middle = { id: "middle" };
+  const oldestMatch = { id: "oldest-match" };
+  const selected = selectVerifierSources([newest, middle, oldestMatch], [oldestMatch], 2);
+  assert.deepEqual(selected.map((source) => source.id), ["oldest-match", "newest"]);
 });
 
 test("AI evidence must be an exact source-backed quote", () => {
@@ -147,26 +148,28 @@ test("AI evidence must be an exact source-backed quote", () => {
   assert.equal(verifiedEvidence("Save about a quarter on Pro.", "25 percent"), "");
 });
 
-test("deterministic candidates survive AI disagreement while unsupported semantic noise is removed", () => {
+test("deterministic candidates survive AI disagreement while unsupported contextual results are removed", () => {
   const exact = { id: "exact", text: "Pro costs $79.", title: "Price", product: "Acme", plan: "Pro", evidence: "$79" };
-  const semantic = { id: "semantic", text: "Get Pro for under $80.", title: "Ad", product: "Acme", plan: "Pro" };
+  const contextual = { id: "contextual", text: "Get Pro for under $80.", title: "Ad", product: "Acme", plan: "Pro" };
   const noise = { id: "noise", text: "Meet the Acme team.", title: "About", product: "Acme", plan: "Pro" };
   const result = mergeVerifiedCandidates({
     deterministicCandidates: [exact],
-    semanticCandidates: [{ source: semantic, similarity: 0.88 }, { source: noise, similarity: 0.7 }],
+    aiReviewSources: [exact, contextual, noise],
     assessments: [
       { sourceId: "exact", impact: "not_affected", confidence: 0.7, evidenceQuote: "$79", explanation: "", recommendedAction: "" },
-      { sourceId: "semantic", impact: "affected", confidence: 0.9, evidenceQuote: "under $80", explanation: "Threshold fails after the increase.", recommendedAction: "Update the ad." },
+      { sourceId: "contextual", impact: "affected", confidence: 0.9, evidenceQuote: "under $80", explanation: "Threshold fails after the increase.", recommendedAction: "Update the ad." },
       { sourceId: "noise", impact: "not_affected", confidence: 0.99, evidenceQuote: "", explanation: "", recommendedAction: "" },
     ],
     corpusSize: 3,
   });
-  assert.deepEqual(result.candidates.map((candidate) => candidate.id), ["exact", "semantic"]);
+  assert.deepEqual(result.candidates.map((candidate) => candidate.id), ["exact", "contextual"]);
   assert.equal(result.candidates[0].ai.impact, "affected");
   assert.equal(result.candidates[0].ai.confidenceSource, "deterministic");
   assert.match(result.candidates[0].ai.explanation, /Confirmed rule match/);
   assert.doesNotMatch(result.candidates[0].ai.explanation, /6.month/i);
   assert.equal(result.candidates[1].ai.confidenceSource, "ai");
+  assert.deepEqual(result.candidates[0].retrieval, ["deterministic", "ai_review"]);
+  assert.deepEqual(result.candidates[1].retrieval, ["ai_review"]);
   assert.match(result.candidates[1].ai.explanation, /validated quote "under \$80"/);
   assert.doesNotMatch(result.candidates[1].ai.explanation, /Threshold fails/);
   assert.ok(Math.abs(result.reviewReduction - (1 / 3)) < Number.EPSILON);
@@ -176,7 +179,7 @@ test("hallucinated model explanations never reach confirmed review cards", () =>
   const exact = { id: "apr", text: "0% intro APR for 15 months.", title: "Offer", product: "Chase", plan: "Freedom", evidence: "15 months" };
   const result = mergeVerifiedCandidates({
     deterministicCandidates: [exact],
-    semanticCandidates: [{ source: exact, similarity: null }],
+    aiReviewSources: [exact],
     assessments: [{
       sourceId: "apr",
       impact: "affected",
@@ -194,7 +197,7 @@ test("hallucinated model explanations never reach confirmed review cards", () =>
 test("previously saved AI prose is re-grounded before it is displayed", () => {
   const displayed = groundedDisplayReview({
     evidence: "15 months",
-    retrieval: ["deterministic", "semantic"],
+    retrieval: ["deterministic", "ai_review"],
     ai: {
       impact: "affected",
       confidence: 1,
