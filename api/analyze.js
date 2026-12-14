@@ -68,7 +68,7 @@ export function createAnalyzeHandler({ request = dataRequest, sessionFor = getSe
     };
     // validateChange checks both values before any evidence or model call.
   } catch (error) {
-    return json(res, 400, { error: error.message || "Invalid change details." });
+    return json(res, error.statusCode || 400, { error: error.message || "Invalid change details." });
   }
 
   let sources, deterministicResult, sourceLimitReached;

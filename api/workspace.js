@@ -14,7 +14,9 @@ function safeFileName(value) {
 
 export default async function handler(req, res) {
   if (["POST", "DELETE"].includes(req.method) && !sameOriginRequest(req)) return json(res, 403, { error: "Cross-site request blocked." });
-  const session = await getSession(req, res);
+  let session;
+  try { session = await getSession(req, res); }
+  catch { return json(res, 503, { error: "Authentication service unavailable." }); }
   if (!session) return json(res, 401, { error: "Sign in to use the saved workspace." });
 
   try {
@@ -64,7 +66,12 @@ export default async function handler(req, res) {
       const deleted = await dataRequest(`sources?id=eq.${encodeURIComponent(id)}`, session.token, { method: "DELETE" });
       if (!deleted.ok) return json(res, deleted.status, { error: databaseError(deleted) });
       const path = existing.data?.[0]?.file_path;
-      if (path) await storageRequest(path, session.token, { method: "DELETE" });
+      if (path?.startsWith(`${session.user.id}/${id}/`)) {
+        try {
+          const cleanup = await storageRequest(path, session.token, { method: "DELETE" });
+          if (!cleanup.ok) console.error("Evidence file cleanup failed", { sourceId: id, status: cleanup.status });
+        } catch { console.error("Evidence file cleanup failed", { sourceId: id }); }
+      }
       return json(res, 200, { ok: true });
     }
 
@@ -162,7 +169,7 @@ export default async function handler(req, res) {
     }
 
     if (body.action === "saveSource") {
-      const row = validateSource(body.source, session.user.id);
+      const row = validateSource({ ...body.source, filePath: null, fileName: null, mimeType: null }, session.user.id);
       const result = await dataRequest("sources", session.token, { method: "POST", body: row, prefer: "return=representation" });
       if (!result.ok) return json(res, result.status, { error: databaseError(result) });
       return json(res, 201, { source: sourceFromRow(result.data[0]) });
@@ -170,6 +177,6 @@ export default async function handler(req, res) {
 
     return json(res, 400, { error: "Unknown workspace action." });
   } catch (error) {
-    return json(res, 400, { error: error.message || "Workspace request failed." });
+    return json(res, error.statusCode || 400, { error: error.message || "Workspace request failed." });
   }
 }

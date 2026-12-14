@@ -91,9 +91,12 @@ export function decodeUpload(input = {}) {
     docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   };
   const extension = fileName.split(".").pop()?.toLowerCase();
-  const mimeType = text(input.mimeType, 120) || inferredTypes[extension] || "application/octet-stream";
+  const mimeType = inferredTypes[extension];
   if (!/\.(txt|md|html?|csv|json|pdf|docx)$/i.test(fileName)) throw new Error("Use a TXT, MD, HTML, CSV, JSON, PDF, or DOCX file.");
-  const bytes = Buffer.from(String(input.base64 || ""), "base64");
+  const encoded = String(input.base64 || "");
+  if (encoded.length > Math.ceil(MAX_FILE_BYTES / 3) * 4) throw new Error("Choose a non-empty file no larger than 2 MB.");
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)) throw new Error("Invalid file encoding.");
+  const bytes = Buffer.from(encoded, "base64");
   if (!bytes.length || bytes.length > MAX_FILE_BYTES) throw new Error("Choose a non-empty file no larger than 2 MB.");
   if (extension === "pdf" && bytes.subarray(0, 4).toString("ascii") !== "%PDF") throw new Error("The selected file is not a readable PDF.");
   if (extension === "docx") {

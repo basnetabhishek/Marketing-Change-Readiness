@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { parseCookies, sameOriginRequest } from "../server/supabase.js";
+import { parseCookies, readJson, sameOriginRequest } from "../server/supabase.js";
 import { buildMonitoringAlert, compareSnapshot, cronRequestAuthorized, normalizeSnapshotText, snapshotHash } from "../server/monitoring.js";
 import { alertFromRow, decodeUpload, sourceFromRow, validateAlertReview, validateChange, validateHistoryDelete, validateMonitoring, validateSource } from "../server/workspace.js";
 import { AI_MODEL, AI_MODEL_LABEL, AI_PROVIDER, mergeVerifiedCandidates, selectVerifierSources, validateAssessments, verifiedEvidence, verifierPrompt } from "../server/ai-readiness.js";
@@ -12,6 +12,19 @@ const rowId = "22222222-2222-4222-8222-222222222222";
 
 test("cookie parsing preserves encoded session tokens", () => {
   assert.deepEqual(parseCookies("mcr_access=abc%2E123; theme=dark"), { mcr_access: "abc.123", theme: "dark" });
+});
+
+test("malformed cookies do not crash authentication parsing", () => {
+  assert.deepEqual(parseCookies("bad=%ZZ; mcr_access=valid; __proto__=ignored"), { mcr_access: "valid" });
+});
+
+test("JSON body limits apply to all body representations", async () => {
+  for (const body of [{ value: "x".repeat(100) }, JSON.stringify({ value: "x".repeat(100) }), Buffer.from(JSON.stringify({ value: "x".repeat(100) }))]) {
+    await assert.rejects(readJson({ body }, 20), error => error.statusCode === 413);
+  }
+  assert.deepEqual(await readJson({ body: Buffer.from('{"a":1}') }), { a: 1 });
+  await assert.rejects(readJson({ body: "[]" }), /JSON object/);
+  await assert.rejects(readJson({ headers: { "content-length": "21" }, body: {} }, 20), error => error.statusCode === 413);
 });
 
 test("state-changing browser requests are same-origin", () => {
@@ -68,6 +81,8 @@ test("numeric normalization does not match partial prices or fractional duration
 test("uploads enforce supported types and the 2 MB boundary", () => {
   const upload = decodeUpload({ fileName: "offer.pdf", mimeType: "application/pdf", base64: Buffer.from("%PDF small file").toString("base64") });
   assert.equal(upload.fileName, "offer.pdf");
+  assert.equal(decodeUpload({ fileName: "offer.txt", mimeType: "application/octet-stream", base64: "YQ==" }).mimeType, "text/plain");
+  assert.throws(() => decodeUpload({ fileName: "offer.txt", base64: "YQ==!" }), /Invalid file encoding/);
   assert.throws(() => decodeUpload({ fileName: "offer.exe", base64: "YQ==" }), /Use a TXT/);
   assert.throws(() => decodeUpload({ fileName: "offer.docx", base64: Buffer.from("PK fake").toString("base64") }), /not a readable DOCX/);
   assert.throws(() => decodeUpload({ fileName: "offer.txt", base64: Buffer.alloc(2_000_001).toString("base64") }), /no larger than 2 MB/);

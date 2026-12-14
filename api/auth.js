@@ -18,8 +18,10 @@ export default async function handler(req, res) {
 
   if (req.method === "GET" && action === "status") {
     if (!config.configured) return json(res, 200, { configured: false, user: null });
-    const session = await getSession(req, res);
-    return json(res, 200, { configured: true, user: session ? { id: session.user.id, email: session.user.email } : null });
+    try {
+      const session = await getSession(req, res);
+      return json(res, 200, { configured: true, user: session ? { id: session.user.id, email: session.user.email } : null });
+    } catch { return json(res, 503, { error: "Authentication service unavailable." }); }
   }
 
   if (req.method !== "POST") return json(res, 405, { error: "Method not allowed." });
@@ -52,6 +54,6 @@ export default async function handler(req, res) {
       user: result.data.user ? { id: result.data.user.id, email: result.data.user.email } : null,
     });
   } catch (error) {
-    return json(res, 400, { error: error.message || "Authentication request failed." });
+    return json(res, error.statusCode || 400, { error: error.message || "Authentication request failed." });
   }
 }
