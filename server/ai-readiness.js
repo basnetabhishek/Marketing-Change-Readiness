@@ -14,44 +14,20 @@ export function hashText(value) {
   return createHash("sha256").update(compactText(value, 200_000)).digest("hex");
 }
 
-export function embeddingDocument(source) {
-  return compactText([
-    `Company: ${source.product || ""}`,
-    `Product: ${source.plan || ""}`,
-    `Source: ${source.title || ""}`,
-    `Marketing evidence: ${source.text || ""}`,
-  ].join("\n"));
-}
+export function selectVerifierSources(sources, deterministicCandidates, limit = MAX_AI_SOURCES) {
+  const maximum = Math.max(1, Math.floor(Number(limit) || MAX_AI_SOURCES));
+  const selected = [];
+  const seen = new Set();
 
-export function embeddingQuery(change) {
-  return compactText(
-    `Find marketing evidence for ${change.company} ${change.product} that expresses or implies the old ${change.kind} claim ${change.oldValue}. `
-    + `The proposed claim is ${change.newValue}. Include paraphrases, comparisons, thresholds, and equivalent durations or percentages.`,
-  );
-}
-
-export function cosineSimilarity(left, right) {
-  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length || !left.length) return -1;
-  let dot = 0;
-  let leftNorm = 0;
-  let rightNorm = 0;
-  for (let index = 0; index < left.length; index += 1) {
-    const a = Number(left[index]);
-    const b = Number(right[index]);
-    if (!Number.isFinite(a) || !Number.isFinite(b)) return -1;
-    dot += a * b;
-    leftNorm += a * a;
-    rightNorm += b * b;
+  // Deterministic matches always get first access to the limited verifier window.
+  // The caller supplies the remaining sources newest-first for predictable coverage.
+  for (const source of [...deterministicCandidates, ...sources]) {
+    if (!source?.id || seen.has(source.id)) continue;
+    seen.add(source.id);
+    selected.push(source);
+    if (selected.length >= maximum) break;
   }
-  return leftNorm && rightNorm ? dot / (Math.sqrt(leftNorm) * Math.sqrt(rightNorm)) : -1;
-}
-
-export function rankSemanticSources(sources, embeddingsById, queryEmbedding, limit = MAX_AI_SOURCES) {
-  return sources
-    .map((source) => ({ source, similarity: cosineSimilarity(embeddingsById.get(source.id), queryEmbedding) }))
-    .filter((item) => Number.isFinite(item.similarity) && item.similarity >= -0.5)
-    .sort((left, right) => right.similarity - left.similarity)
-    .slice(0, Math.max(1, limit));
+  return selected;
 }
 
 export function verifiedEvidence(text, quote) {
@@ -91,15 +67,15 @@ function groundedReview({ deterministicMatch, impact, evidence, confidence }) {
   };
 }
 
-export function mergeVerifiedCandidates({ deterministicCandidates, semanticCandidates, assessments, corpusSize }) {
+export function mergeVerifiedCandidates({ deterministicCandidates, aiReviewSources, assessments, corpusSize }) {
   const deterministic = new Map(deterministicCandidates.map((candidate) => [candidate.id, candidate]));
-  const semantic = new Map(semanticCandidates.map((item) => [item.source.id, item]));
+  const reviewed = new Map(aiReviewSources.map((source) => [source.id, source]));
   const assessmentById = new Map((assessments || []).map((item) => [item.sourceId, item]));
-  const ids = [...new Set([...deterministic.keys(), ...semantic.keys()])];
+  const ids = [...new Set([...deterministic.keys(), ...reviewed.keys()])];
   const candidates = ids.flatMap((id) => {
     const exact = deterministic.get(id);
-    const semanticItem = semantic.get(id);
-    const source = exact || semanticItem?.source;
+    const reviewedSource = reviewed.get(id);
+    const source = exact || reviewedSource;
     const assessment = assessmentById.get(id);
     if (!source) return [];
     const aiEvidence = verifiedEvidence(source.text, assessment?.evidenceQuote);
@@ -109,8 +85,7 @@ export function mergeVerifiedCandidates({ deterministicCandidates, semanticCandi
     return [{
       ...source,
       evidence,
-      retrieval: exact ? (semanticItem ? ["deterministic", "semantic"] : ["deterministic"]) : ["semantic"],
-      similarity: Number.isFinite(semanticItem?.similarity) ? semanticItem.similarity : null,
+      retrieval: exact ? (reviewedSource ? ["deterministic", "ai_review"] : ["deterministic"]) : ["ai_review"],
       ai: exact || assessment ? groundedReview({
         deterministicMatch: Boolean(exact),
         impact,
@@ -121,7 +96,7 @@ export function mergeVerifiedCandidates({ deterministicCandidates, semanticCandi
   }).sort((left, right) => {
     const leftExact = left.retrieval.includes("deterministic") ? 1 : 0;
     const rightExact = right.retrieval.includes("deterministic") ? 1 : 0;
-    return rightExact - leftExact || (right.ai?.confidence || 0) - (left.ai?.confidence || 0) || (right.similarity || 0) - (left.similarity || 0);
+    return rightExact - leftExact || (right.ai?.confidence || 0) - (left.ai?.confidence || 0);
   });
   return {
     candidates,
