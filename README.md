@@ -23,19 +23,21 @@ The application expects one Supabase project for authentication, Postgres storag
 1. Connect a Supabase project to the Vercel project and enable it for Production and Preview.
 2. Redeploy the application. The build applies pending migrations listed in `scripts/apply-cloud-migrations.mjs` in order and records each completed migration so later deployments do not repeat it.
 3. Confirm that Vercel has `SUPABASE_URL`, `POSTGRES_URL`, and either `SUPABASE_ANON_KEY` or `SUPABASE_PUBLISHABLE_KEY` (the `NEXT_PUBLIC_` variants are also recognized).
-4. Add a strong `CRON_SECRET` value in Vercel. Production then calls `/api/monitor` once daily at 08:00 UTC and checks up to five due webpage sources per run, which stays within the Hobby plan schedule limit.
+4. Add a strong `CRON_SECRET` value in Vercel. Production schedules `/api/monitor` daily during the 08:00 UTC hour and checks up to five pages across the deployment, oldest checked first. This is a rolling queue, not a daily guarantee for every page; ten pages require roughly two runs.
 5. Create a free GroqCloud API key from [Groq API Keys](https://console.groq.com/keys).
 6. Add it to the Vercel project as a server-only environment variable named `GROQ_API_KEY` for Production and Preview, then redeploy. Never commit the key or prefix it with `NEXT_PUBLIC_`.
 
+Both manual and scheduled checks commit snapshots, source updates, and alerts in one owner-scoped database transaction. Email delivery runs afterward and does not undo a saved check. The manual check requires the server-side Postgres connection already used by scheduled monitoring.
+
 In-app monitoring alerts require no additional service. Optional email delivery is deliberately opt-in: connect Resend, set `RESEND_API_KEY` and a verified sender in `ALERT_EMAIL_FROM`, then users can turn on **Email alerts** in their own workspace. No email is sent merely because an account exists.
 
-Never place a Supabase service-role key in the browser or commit it to the repository. This app deliberately uses each signed-in user's access token so the database policies remain active.
+Never place a Supabase service-role key in the browser or commit it to the repository. Normal workspace requests use each signed-in user's access token so database policies remain active. Monitoring uses a server-side Postgres connection for atomic updates, explicitly filters every source by its owner, and uses the verified session user for manual checks.
 
 ## Test the live workflow
 
 1. Sign in and add a public landing-page URL under **Sources**.
 2. Select **Check now** to create the first timestamped snapshot.
-3. Select **Monitor daily** to include that page in automatic production checks.
+3. Select **Enable monitoring** to include that page in the rolling automatic checks.
 4. Save an approved change event for the same company and product.
 5. When the visible page text changes, its status becomes **Changed**, the latest change is applied automatically, and a severity-based item appears under **Monitoring alerts**.
 6. Open the alert to inspect the exact matched claim, or mark it reviewed when no action is required.

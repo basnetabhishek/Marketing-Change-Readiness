@@ -97,6 +97,7 @@ export async function sendMonitoringAlertEmail({ to, alert, appUrl = process.env
   if (!process.env.RESEND_API_KEY || !process.env.ALERT_EMAIL_FROM || !to) return { status: "not_configured" };
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
+    signal: AbortSignal.timeout(5_000),
     headers: {
       authorization: `Bearer ${process.env.RESEND_API_KEY}`,
       "content-type": "application/json",

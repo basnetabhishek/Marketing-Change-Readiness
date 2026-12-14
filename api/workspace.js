@@ -1,6 +1,7 @@
 import { dataRequest, getSession, json, readJson, sameOriginRequest, storageRequest } from "../server/supabase.js";
 import { fetchPublicPage } from "./extract.js";
-import { buildMonitoringAlert, compareSnapshot } from "../server/monitoring.js";
+import postgres from "postgres";
+import { checkMonitoredSource } from "../server/monitoring-store.js";
 import { alertFromRow, changeFromRow, decodeUpload, extractUploadText, snapshotFromRow, sourceFromRow, validateAlertReview, validateChange, validateHistoryDelete, validateMonitoring, validateSource } from "../server/workspace.js";
 
 function databaseError(result) {
@@ -117,67 +118,23 @@ export default async function handler(req, res) {
 
     if (body.action === "checkSource") {
       const setting = validateMonitoring(body);
-      const existing = await dataRequest(`sources?id=eq.${encodeURIComponent(setting.id)}&select=*`, session.token);
-      if (!existing.ok) return json(res, existing.status, { error: databaseError(existing) });
-      const source = existing.data?.[0];
-      if (!source || source.source_type !== "webpage" || !source.url) {
-        return json(res, 404, { error: "A monitored webpage source was not found." });
-      }
-      const fetchedAt = new Date().toISOString();
+      const databaseUrl = process.env.POSTGRES_URL_NON_POOLING || process.env.POSTGRES_URL || "";
+      if (!databaseUrl) return json(res, 503, { error: "The monitoring database is not connected." });
+      const sql = postgres(databaseUrl, { ssl: "require", max: 1, prepare: false, connect_timeout: 5, idle_timeout: 2 });
       try {
-        const page = await fetchPublicPage(source.url);
-        const comparison = compareSnapshot(source.content_text, page.text, source.content_hash || "");
-        const fetchStatus = comparison.changed ? "changed" : "unchanged";
-        const snapshotResult = await dataRequest("source_snapshots", session.token, {
-          method: "POST",
-          body: {
-            source_id: source.id, user_id: session.user.id, fetch_status: fetchStatus,
-            changed: comparison.changed, content_hash: comparison.currentHash,
-            content_text: page.text, final_url: page.finalUrl, fetched_at: fetchedAt,
-          },
-          prefer: "return=representation",
+        const checked = await checkMonitoredSource(sql, {
+          sourceId: setting.id, userId: session.user.id, fetchPage: fetchPublicPage,
         });
-        if (!snapshotResult.ok) return json(res, snapshotResult.status, { error: databaseError(snapshotResult) });
-        const patch = {
-          content_text: page.text, url: page.finalUrl, content_hash: comparison.currentHash,
-          last_checked_at: fetchedAt, monitor_error: null, status: comparison.changed ? "Changed" : "Ready",
-          ...(comparison.changed ? { last_changed_at: fetchedAt } : {}),
-        };
-        const sourceResult = await dataRequest(`sources?id=eq.${encodeURIComponent(source.id)}`, session.token, {
-          method: "PATCH", body: patch, prefer: "return=representation",
-        });
-        if (!sourceResult.ok) return json(res, sourceResult.status, { error: databaseError(sourceResult) });
-        let alert = null;
-        if (comparison.changed) {
-          const changes = await dataRequest(
-            `change_events?select=*&company=eq.${encodeURIComponent(source.company)}&product=eq.${encodeURIComponent(source.product)}&order=created_at.desc&limit=20`,
-            session.token,
-          );
-          if (!changes.ok) return json(res, changes.status, { error: databaseError(changes) });
-          const activeChange = changes.data.find((item) => item.status === "approved") || changes.data[0] || null;
-          const alertRow = buildMonitoringAlert({
-            source: { ...source, ...patch, content_text: page.text },
-            change: activeChange,
-            snapshotId: snapshotResult.data[0].id,
-            createdAt: fetchedAt,
-          });
-          const createdAlert = await dataRequest("monitoring_alerts", session.token, {
-            method: "POST", body: alertRow, prefer: "return=representation",
-          });
-          if (!createdAlert.ok) return json(res, createdAlert.status, { error: databaseError(createdAlert) });
-          alert = alertFromRow(createdAlert.data[0]);
-        }
-        return json(res, 200, { source: sourceFromRow(sourceResult.data[0]), snapshot: snapshotFromRow(snapshotResult.data[0]), alert });
+        if (checked.status === "not_found") return json(res, 404, { error: "A monitored webpage source was not found." });
+        if (checked.status === "stale") return json(res, 409, { error: "Another check updated this source. Try again." });
+        if (checked.status === "error") return json(res, 422, { error: checked.error });
+        return json(res, 200, { source: sourceFromRow(checked.source), snapshot: snapshotFromRow(checked.snapshot),
+          alert: checked.alert ? alertFromRow(checked.alert) : null });
       } catch (error) {
-        const message = String(error.message || "The webpage could not be checked.").slice(0, 500);
-        await dataRequest("source_snapshots", session.token, {
-          method: "POST",
-          body: { source_id: source.id, user_id: session.user.id, fetch_status: "error", changed: false, error_message: message, fetched_at: fetchedAt },
-        });
-        await dataRequest(`sources?id=eq.${encodeURIComponent(source.id)}`, session.token, {
-          method: "PATCH", body: { last_checked_at: fetchedAt, monitor_error: message, status: "Check failed" },
-        });
-        return json(res, 422, { error: message });
+        console.error("Manual monitoring persistence failed", { sourceId: setting.id, message: String(error?.message || "Database error").slice(0, 300) });
+        return json(res, 503, { error: "Unable to save the monitoring check. The last good evidence is unchanged unless another check updated it." });
+      } finally {
+        await sql.end({ timeout: 2 }).catch(() => null);
       }
     }
 
@@ -193,12 +150,12 @@ export default async function handler(req, res) {
       const extracted = await extractUploadText(upload.bytes, upload.fileName);
       const source = { ...body.source, text: extracted, fileName: upload.fileName, mimeType: upload.mimeType };
       const path = `${session.user.id}/${source.id}/${safeFileName(upload.fileName)}`;
+      const row = validateSource({ ...source, filePath: path }, session.user.id);
       const uploaded = await storageRequest(path, session.token, { bytes: upload.bytes, contentType: upload.mimeType });
       if (!uploaded.ok) return json(res, uploaded.status, { error: uploaded.data?.message || "The evidence file could not be stored." });
-      const row = validateSource({ ...source, filePath: path }, session.user.id);
       const result = await dataRequest("sources", session.token, { method: "POST", body: row, prefer: "return=representation" });
       if (!result.ok) {
-        await storageRequest(path, session.token, { method: "DELETE" });
+        await storageRequest(path, session.token, { method: "DELETE" }).catch(() => null);
         return json(res, result.status, { error: databaseError(result) });
       }
       return json(res, 201, { source: sourceFromRow(result.data[0]) });

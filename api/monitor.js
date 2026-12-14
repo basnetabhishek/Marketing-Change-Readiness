@@ -1,7 +1,8 @@
 import postgres from "postgres";
 
 import { fetchPublicPage } from "./extract.js";
-import { buildMonitoringAlert, compareSnapshot, cronRequestAuthorized, sendMonitoringAlertEmail } from "../server/monitoring.js";
+import { cronRequestAuthorized } from "../server/monitoring.js";
+import { checkMonitoredSource } from "../server/monitoring-store.js";
 
 const BATCH_SIZE = 5;
 
@@ -12,93 +13,18 @@ export async function monitorDueSources(sql, { fetchPage = fetchPublicPage, now 
     where monitoring_enabled = true
       and source_type = 'webpage'
       and url is not null
-    order by last_checked_at asc nulls first, created_at asc
+    order by last_checked_at asc nulls first, created_at asc, id asc
     limit ${BATCH_SIZE}
   `;
   const results = [];
 
   for (const source of sources) {
-    const checkedAt = now().toISOString();
     try {
-      const page = await fetchPage(source.url);
-      const comparison = compareSnapshot(source.content_text, page.text, source.content_hash || "");
-      const status = comparison.changed ? "changed" : "unchanged";
-      let createdAlert = null;
-      await sql.begin(async (transaction) => {
-        const [snapshot] = await transaction`
-          insert into public.source_snapshots
-            (source_id, user_id, fetch_status, changed, content_hash, content_text, final_url, fetched_at)
-          values
-            (${source.id}, ${source.user_id}, ${status}, ${comparison.changed}, ${comparison.currentHash}, ${page.text}, ${page.finalUrl}, ${checkedAt})
-          returning id
-        `;
-        await transaction`
-          update public.sources
-          set content_text = ${page.text},
-              url = ${page.finalUrl},
-              content_hash = ${comparison.currentHash},
-              last_checked_at = ${checkedAt},
-              last_changed_at = case when ${comparison.changed} then ${checkedAt}::timestamptz else last_changed_at end,
-              monitor_error = null,
-              status = ${comparison.changed ? "Changed" : "Ready"}
-          where id = ${source.id}
-        `;
-        if (comparison.changed) {
-          const [preference] = await transaction`
-            select email_enabled from public.monitoring_preferences where user_id = ${source.user_id} limit 1
-          `;
-          const [change] = await transaction`
-            select * from public.change_events
-            where user_id = ${source.user_id}
-              and company = ${source.company}
-              and product = ${source.product}
-            order by (status = 'approved') desc, created_at desc
-            limit 1
-          `;
-          const alert = buildMonitoringAlert({
-            source: { ...source, content_text: page.text, url: page.finalUrl },
-            change: change || null,
-            snapshotId: snapshot.id,
-            createdAt: checkedAt,
-            emailEnabled: Boolean(preference?.email_enabled),
-          });
-          [createdAlert] = await transaction`
-            insert into public.monitoring_alerts
-              (user_id, source_id, snapshot_id, change_event_id, status, severity, title, detail, evidence, result, email_status, created_at)
-            values
-              (${alert.user_id}, ${alert.source_id}, ${alert.snapshot_id}, ${alert.change_event_id}, ${alert.status}, ${alert.severity}, ${alert.title}, ${alert.detail}, ${alert.evidence}, ${transaction.json(alert.result)}, ${alert.email_status}, ${alert.created_at})
-            returning *
-          `;
-        }
-      });
-      let emailStatus = createdAlert?.email_status || "not_applicable";
-      if (createdAlert?.email_status === "pending") {
-        try {
-          const [account] = await sql`select email from auth.users where id = ${source.user_id} limit 1`;
-          const sent = await sendMonitoringAlertEmail({ to: account?.email, alert: createdAlert });
-          emailStatus = sent.status;
-        } catch (error) {
-          console.error("Monitoring alert email failed", { sourceId: source.id, message: String(error?.message || "Email failed").slice(0, 300) });
-          emailStatus = "failed";
-        }
-        await sql`update public.monitoring_alerts set email_status = ${emailStatus} where id = ${createdAlert.id}`;
-      }
-      results.push({ sourceId: source.id, status, alertId: createdAlert?.id || null, severity: createdAlert?.severity || null, emailStatus });
+      const checked = await checkMonitoredSource(sql, { sourceId: source.id, userId: source.user_id, requireMonitoring: true, fetchPage, now });
+      results.push({ sourceId: source.id, status: checked.status, alertId: checked.alert?.id || null,
+        severity: checked.alert?.severity || null, emailStatus: checked.alert?.email_status || "not_applicable" });
     } catch (error) {
-      const message = String(error?.message || "The page could not be checked.").slice(0, 500);
-      await sql.begin(async (transaction) => {
-        await transaction`
-          insert into public.source_snapshots
-            (source_id, user_id, fetch_status, changed, error_message, fetched_at)
-          values
-            (${source.id}, ${source.user_id}, 'error', false, ${message}, ${checkedAt})
-        `;
-        await transaction`
-          update public.sources
-          set last_checked_at = ${checkedAt}, monitor_error = ${message}, status = 'Check failed'
-          where id = ${source.id}
-        `;
-      });
+      console.error("Monitoring persistence failed", { sourceId: source.id, message: String(error?.message || "Database error").slice(0, 300) });
       results.push({ sourceId: source.id, status: "error" });
     }
   }

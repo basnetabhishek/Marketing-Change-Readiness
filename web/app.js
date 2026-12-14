@@ -200,12 +200,12 @@ function renderHistory() {
 function renderWorkspaceChrome() {
   const cloud = usingCloud();
   const monitoredCount = sources.filter((source) => source.monitoringEnabled).length;
-  $("#workspace-status").textContent = cloud ? monitoredCount ? `${monitoredCount} page${monitoredCount === 1 ? "" : "s"} checked daily` : "Saved workspace active" : cloudState.configured ? "Browser demo active" : "Browser workspace ready";
+  $("#workspace-status").textContent = cloud ? monitoredCount ? `${monitoredCount} page${monitoredCount === 1 ? "" : "s"} enrolled in monitoring` : "Saved workspace active" : cloudState.configured ? "Browser demo active" : "Browser workspace ready";
   $("#workspace-mode").textContent = cloud ? "Cloud saved" : "Session only";
   $("#activity-mode").textContent = cloud ? "Saved history" : "This session";
   $("#account-button").textContent = cloud ? "Sign out" : cloudState.configured ? "Sign in" : "Cloud setup pending";
   $("#capability-note").innerHTML = cloud
-    ? "<strong>Automatic monitoring ready:</strong> Public webpage sources can be checked immediately or once each day. Changed pages are retained as timestamped evidence."
+    ? "<strong>Automatic monitoring ready:</strong> Public webpage sources can be checked immediately or enrolled in a daily rolling batch (up to five pages per run across the deployment). Changed pages are retained as timestamped evidence."
     : cloudState.configured
       ? "<strong>Browser demo mode:</strong> This session is not saved. Sign in whenever you want a private, refresh-safe workspace."
       : "<strong>Browser demo mode:</strong> The cloud workspace has not been connected yet, so this session is cleared on refresh.";
@@ -230,13 +230,13 @@ function renderSources() {
       : `<span class="source-url">${reference}</span>`;
     const statusClass = ["Changed", "Check failed"].includes(source.status) ? "warning" : "";
     const monitoringActions = source.sourceType === "webpage" && url
-      ? `<div class="source-actions"><button class="row-action" type="button" data-check-source="${escapeHtml(source.id)}" ${usingCloud() ? "" : "disabled"}>Check now</button><button class="row-action" type="button" data-toggle-monitor="${escapeHtml(source.id)}" data-enabled="${source.monitoringEnabled ? "true" : "false"}" ${usingCloud() ? "" : "disabled"}>${source.monitoringEnabled ? "Pause daily" : "Monitor daily"}</button><button class="row-action danger" type="button" data-remove-source="${escapeHtml(source.id)}" aria-label="Remove ${escapeHtml(source.title)}">Remove</button></div>`
+      ? `<div class="source-actions"><button class="row-action" type="button" data-check-source="${escapeHtml(source.id)}" ${usingCloud() ? "" : "disabled"}>Check now</button><button class="row-action" type="button" data-toggle-monitor="${escapeHtml(source.id)}" data-enabled="${source.monitoringEnabled ? "true" : "false"}" ${usingCloud() ? "" : "disabled"}>${source.monitoringEnabled ? "Pause monitoring" : "Enable monitoring"}</button><button class="row-action danger" type="button" data-remove-source="${escapeHtml(source.id)}" aria-label="Remove ${escapeHtml(source.title)}">Remove</button></div>`
       : `<button class="row-action danger" type="button" data-remove-source="${escapeHtml(source.id)}" aria-label="Remove ${escapeHtml(source.title)}">Remove</button>`;
     return `<tr>
       <td><span class="source-title">${escapeHtml(source.title)}</span>${referenceMarkup}</td>
       <td>${escapeHtml(source.product)}<span class="source-url">${escapeHtml(source.plan || "All products")}</span></td>
       <td>${escapeHtml(source.mode)}</td><td>${escapeHtml(source.lastChecked)}</td>
-      <td><span class="status-pill ${statusClass}">${escapeHtml(source.status)}</span>${source.monitoringEnabled ? '<span class="source-url">Daily monitoring on</span>' : ""}</td>
+      <td><span class="status-pill ${statusClass}">${escapeHtml(source.status)}</span>${source.monitoringEnabled ? '<span class="source-url">Rolling monitoring on</span>' : ""}</td>
       <td>${monitoringActions}</td>
     </tr>`;
   }).join("");
@@ -611,7 +611,7 @@ document.addEventListener("click", async (event) => {
         body: JSON.stringify({ action: "setMonitoring", sourceId: toggleButton.dataset.toggleMonitor, enabled }),
       });
       sources = sources.map((source) => source.id === data.source.id ? data.source : source);
-      activities.unshift({ title: enabled ? "Daily monitoring enabled" : "Daily monitoring paused", detail: data.source.title, time: "Just now" });
+      activities.unshift({ title: enabled ? "Monitoring enabled" : "Monitoring paused", detail: data.source.title, time: "Just now" });
       renderAll();
     } catch (error) {
       toggleButton.disabled = false;
