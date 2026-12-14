@@ -115,11 +115,11 @@ if (!aiMigration.includes("ai_generations") || !aiMigration.includes("source_emb
 }
 const smartResult = mergeVerifiedCandidates({
   deterministicCandidates: [],
-  semanticCandidates: [{ source: { id: "smart-1", text: "Save about a quarter.", title: "Ad" }, similarity: 0.9 }],
+  aiReviewSources: [{ id: "smart-1", text: "Save about a quarter.", title: "Ad" }],
   assessments: [{ sourceId: "smart-1", impact: "affected", confidence: 0.8, evidenceQuote: "about a quarter", explanation: "Equivalent claim.", recommendedAction: "Review." }],
   corpusSize: 2,
 });
 if (smartResult.candidateCount !== 1 || !verifiedEvidence("Save about a quarter.", "about a quarter")) {
   throw new Error("Smart Scan evidence validation failed");
 }
-console.log("Verified semantic retrieval, evidence-constrained AI results, and persisted generation history.");
+console.log("Verified bounded contextual review, evidence-constrained AI results, and persisted generation history.");
