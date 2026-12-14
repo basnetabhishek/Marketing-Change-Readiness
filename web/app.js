@@ -102,7 +102,7 @@ function updateScanModeAvailability() {
   if (!usingCloud() && smart.checked) deterministic.checked = true;
   $$(".scan-mode").forEach((label) => label.classList.toggle("is-selected", label.querySelector("input").checked));
   $("#scan-mode-status").textContent = usingCloud()
-    ? "Smart Scan sends up to 8 in-scope evidence excerpts to Groq, then validates every returned quote against your saved source."
+    ? "Smart Scan sends up to 8 in-scope excerpts to Groq, prioritizing exact matches and then recently saved sources. Returned quotes are checked against saved evidence."
     : "Sign in to use Smart Scan. Deterministic scanning remains available in browser demo mode.";
 }
 
@@ -313,7 +313,7 @@ function renderReview() {
     const ai = groundedDisplayReview(candidate);
     const label = ai?.impact === "affected" ? "Affected" : ai?.impact === "uncertain" ? "Check needed" : "Needs review";
     const retrieval = Array.isArray(candidate.retrieval) ? candidate.retrieval : ["deterministic"];
-    const retrievalTags = retrieval.map((item) => `<span class="retrieval-tag">${escapeHtml(item === "semantic" ? "Semantic retrieval" : "Deterministic rule")}</span>`).join("");
+    const retrievalTags = retrieval.map((item) => `<span class="retrieval-tag">${escapeHtml(item === "ai_review" ? "AI contextual review" : "Deterministic rule")}</span>`).join("");
     const explanation = ai ? `<p class="ai-explanation"><strong>Why:</strong> ${escapeHtml(ai.explanation || "Evidence requires human confirmation.")}${ai.recommendedAction ? `<br /><strong>Next:</strong> ${escapeHtml(ai.recommendedAction)}` : ""}</p>` : "";
     const deterministicConfidence = ai?.confidenceSource === "deterministic";
     const sideValue = deterministicConfidence ? "Confirmed" : ai ? percentage(ai.confidence) : candidate.evidence;
