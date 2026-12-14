@@ -67,7 +67,28 @@ function groundedReview({ deterministicMatch, impact, evidence, confidence }) {
   };
 }
 
+export function validateAssessments(sources, assessments) {
+  if (!Array.isArray(assessments)) throw new Error("AI review did not return assessments.");
+  const expected = new Map(sources.map(source => [source.id, source]));
+  const seen = new Set();
+  for (const item of assessments) {
+    const source = expected.get(item?.sourceId);
+    if (!source || seen.has(item.sourceId)) throw new Error("AI review returned an unexpected or duplicate source ID.");
+    seen.add(item.sourceId);
+    if (!["affected", "not_affected", "uncertain"].includes(item.impact)
+      || !Number.isFinite(item.confidence) || item.confidence < 0 || item.confidence > 1) {
+      throw new Error("AI review returned an invalid assessment.");
+    }
+    if (item.impact !== "not_affected" && !verifiedEvidence(compactText(source.text, 1_600), item.evidenceQuote)) {
+      throw new Error("AI review returned a flagged claim without evidence in the supplied excerpt.");
+    }
+  }
+  if (seen.size !== expected.size) throw new Error("AI review did not assess every requested source.");
+  return assessments;
+}
+
 export function mergeVerifiedCandidates({ deterministicCandidates, aiReviewSources, assessments, corpusSize }) {
+  validateAssessments(aiReviewSources, assessments);
   const deterministic = new Map(deterministicCandidates.map((candidate) => [candidate.id, candidate]));
   const reviewed = new Map(aiReviewSources.map((source) => [source.id, source]));
   const assessmentById = new Map((assessments || []).map((item) => [item.sourceId, item]));
@@ -80,7 +101,7 @@ export function mergeVerifiedCandidates({ deterministicCandidates, aiReviewSourc
     if (!source) return [];
     const aiEvidence = verifiedEvidence(source.text, assessment?.evidenceQuote);
     const evidence = exact?.evidence || aiEvidence;
-    const impact = assessment?.impact || (exact ? "uncertain" : "not_affected");
+    const impact = assessment?.impact || "uncertain";
     if (!exact && (impact === "not_affected" || !aiEvidence)) return [];
     return [{
       ...source,
@@ -120,7 +141,7 @@ export function verifierPrompt(change, candidates) {
     `Old claim: ${change.oldValue}`,
     `New claim: ${change.newValue}`,
     `Change status: ${change.status}`,
-    "For every source, decide whether it would need human review if the old claim changes to the new claim. Semantic equivalents, implications, comparisons, and thresholds count. Quote one short, exact substring from that source as evidence. If the source is unrelated, use not_affected and an empty evidence quote. Never invent evidence.",
+    "Return exactly one assessment per supplied source ID, with no duplicate or additional IDs. For every source, decide whether it would need human review if the old claim changes to the new claim. Semantic equivalents, implications, comparisons, and thresholds count. Quote one short, exact substring from that source as evidence. If the source is unrelated, use not_affected and an empty evidence quote. Never invent evidence.",
     `Evidence JSON:\n${JSON.stringify(evidence)}`,
   ].join("\n\n");
 }
