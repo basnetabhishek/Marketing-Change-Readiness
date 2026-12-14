@@ -36,6 +36,8 @@ const extractedPage = extractReadableText('<title>Offer</title><script>bad()</sc
 if (extractedPage.title !== "Offer" || extractedPage.text.includes("bad()") || extractedPage.text.includes("15 months") || !extractedPage.text.includes("25 percent") || !extractedPage.text.includes("&#x110000;")) {
   throw new Error("Webpage evidence extraction failed its inert-text check");
 }
+const hiddenVoid = extractReadableText('<img aria-hidden="true" src="icon.svg"><embed src="x"><input hidden><main>Our plan costs $79.</main>');
+if (!hiddenVoid.text.includes("Our plan costs $79.")) throw new Error("Hidden void elements swallowed following visible evidence.");
 for (const address of ["127.0.0.1", "10.0.0.1", "100.64.0.1", "169.254.169.254", "0:0:0:0:0:0:0:1", "fc00::1", "fe80::1", "::ffff:7f00:1"]) {
   if (!isPrivateAddress(address)) throw new Error(`Private address was not blocked: ${address}`);
 }

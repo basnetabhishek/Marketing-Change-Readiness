@@ -65,9 +65,7 @@ export default async function handler(req, res) {
       newValue: validated.new_value,
       status: validated.status,
     };
-    // Validate before any database or model call.
-    scanAssets({ assets: [], product: change.company, plan: change.product, kind: change.kind, oldValue: change.oldValue });
-    scanAssets({ assets: [], product: change.company, plan: change.product, kind: change.kind, oldValue: change.newValue });
+    // validateChange checks both values before any evidence or model call.
   } catch (error) {
     return json(res, 400, { error: error.message || "Invalid change details." });
   }

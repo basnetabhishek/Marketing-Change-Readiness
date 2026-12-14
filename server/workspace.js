@@ -1,3 +1,5 @@
+import { normalizeChangeValue } from "../web/engine.js";
+
 const SOURCE_TYPES = new Set(["webpage", "file", "email", "paste"]);
 const CHANGE_KINDS = new Set(["intro_apr", "price", "promotion", "trial"]);
 const CHANGE_STATUSES = new Set(["scenario", "approved"]);
@@ -48,7 +50,7 @@ export function validateChange(input = {}, userId) {
     user_id: userId,
     company: text(change.company, 120),
     product: text(change.product, 120),
-    kind: CHANGE_KINDS.has(change.kind) ? change.kind : "promotion",
+    kind: change.kind,
     old_value: text(change.oldValue, 120),
     new_value: text(change.newValue, 120),
     status: CHANGE_STATUSES.has(change.status) ? change.status : "scenario",
@@ -57,6 +59,9 @@ export function validateChange(input = {}, userId) {
   };
   if (!/^[0-9a-f-]{36}$/i.test(row.id || "")) throw new Error("Scan needs a valid identifier.");
   if (!row.company || !row.product || !row.old_value || !row.new_value) throw new Error("The saved scan is missing its change details.");
+  if (!CHANGE_KINDS.has(row.kind)) throw new Error("Unsupported change type.");
+  normalizeChangeValue(row.old_value, row.kind, "old");
+  normalizeChangeValue(row.new_value, row.kind, "new");
   return row;
 }
 

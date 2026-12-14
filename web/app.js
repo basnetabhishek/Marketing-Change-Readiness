@@ -81,6 +81,7 @@ function createId() {
 
 function scanCurrent() {
   if (!currentChange || !sources.length) return emptyResult();
+  scanAssets({ assets: [], product: currentChange.company, plan: currentChange.product, kind: currentChange.kind, oldValue: currentChange.newValue });
   return { ...scanAssets({
     assets: sources,
     product: currentChange.company,

@@ -5,7 +5,7 @@ import { parseCookies, sameOriginRequest } from "../server/supabase.js";
 import { buildMonitoringAlert, compareSnapshot, cronRequestAuthorized, normalizeSnapshotText, snapshotHash } from "../server/monitoring.js";
 import { alertFromRow, decodeUpload, sourceFromRow, validateAlertReview, validateChange, validateHistoryDelete, validateMonitoring, validateSource } from "../server/workspace.js";
 import { AI_MODEL, AI_MODEL_LABEL, AI_PROVIDER, mergeVerifiedCandidates, selectVerifierSources, validateAssessments, verifiedEvidence, verifierPrompt } from "../server/ai-readiness.js";
-import { groundedDisplayReview } from "../web/engine.js";
+import { groundedDisplayReview, normalizeChangeValue } from "../web/engine.js";
 
 const userId = "11111111-1111-4111-8111-111111111111";
 const rowId = "22222222-2222-4222-8222-222222222222";
@@ -42,12 +42,19 @@ test("source validation rejects non-web URLs", () => {
 test("change validation keeps only supported deterministic kinds", () => {
   const row = validateChange({
     id: rowId,
-    change: { company: "FitLife", product: "Starter", kind: "unknown", oldValue: "$79", newValue: "$99", status: "approved" },
+    change: { company: "FitLife", product: "Starter", kind: "price", oldValue: "$79", newValue: "$99", status: "approved" },
     result: { candidateCount: 2 }, corpusSize: 9,
   }, userId);
-  assert.equal(row.kind, "promotion");
+  assert.equal(row.kind, "price");
   assert.equal(row.user_id, userId);
   assert.equal(row.result.candidateCount, 2);
+  const input = { id: rowId, change: { company: "FitLife", product: "Starter", kind: "unknown", oldValue: "$79", newValue: "$99" } };
+  assert.throws(() => validateChange(input, userId), /Unsupported change type/);
+  assert.throws(() => validateChange({ ...input, change: { ...input.change, kind: "price", newValue: "unknown" } }, userId), /recognizable new/);
+  assert.equal(normalizeChangeValue("fifteen months", "intro_apr"), 450);
+  assert.equal(normalizeChangeValue("eighteen months", "intro_apr"), 540);
+  assert.throws(() => normalizeChangeValue("1.99% APR", "intro_apr"), /recognizable/);
+  assert.equal(normalizeChangeValue("$79 or 79 dollars", "price"), 79);
 });
 
 test("uploads enforce supported types and the 2 MB boundary", () => {

@@ -75,6 +75,7 @@ function tagIsHidden(rawTag) {
 export function extractReadableText(input) {
   const markup = String(input).slice(0, MAX_RESPONSE_BYTES);
   const excludedTags = new Set(["script", "style", "noscript", "template", "svg", "iframe", "object", "embed"]);
+  const voidTags = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]);
   const blockTags = new Set(["p", "div", "section", "article", "main", "header", "footer", "nav", "aside", "li", "h1", "h2", "h3", "h4", "h5", "h6", "br", "tr", "td", "th"]);
   let output = "";
   let title = "";
@@ -116,9 +117,11 @@ export function extractReadableText(input) {
       index = tagEnd + 1;
       continue;
     }
-    if (!closing && !selfClosing && (excludedTags.has(tagName) || tagIsHidden(rawTag))) {
-      excludedTag = tagName;
-      excludedDepth = 0;
+    if (!closing && (excludedTags.has(tagName) || tagIsHidden(rawTag))) {
+      if (!selfClosing && !voidTags.has(tagName)) {
+        excludedTag = tagName;
+        excludedDepth = 0;
+      }
       index = tagEnd + 1;
       continue;
     }

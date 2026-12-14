@@ -20,6 +20,14 @@ class NormalizationTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(normalize_change_value(text, "trial").amount, Decimal("30"))
 
+    def test_intro_apr_period_matches_written_durations(self):
+        self.assertEqual(normalize_change_value("fifteen months", "intro_apr").amount, Decimal("450"))
+        self.assertEqual(normalize_change_value("eighteen months", "intro_apr").amount, Decimal("540"))
+        with self.assertRaises(ValueError):
+            normalize_change_value("1.99% APR", "intro_apr")
+        with self.assertRaises(ValueError):
+            extract_values("15 months", "unsupported")
+
     def test_extracts_multiple_values(self):
         amounts = {value.amount for value in extract_values("Was $79, now $99", "price")}
         self.assertEqual(amounts, {Decimal("79"), Decimal("99")})

@@ -11,7 +11,7 @@ _PROMOTION_PATTERNS = (
     re.compile(r"\b(\d+(?:\.\d+)?)\s*%"),
     re.compile(r"\b(\d+(?:\.\d+)?)\s*percent\b", re.I),
 )
-_NUMBER = r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|thirty)"
+_NUMBER = r"(\d+|one|two|three|four|five|six|seven|eight|nine|ten|fourteen|fifteen|eighteen|thirty)"
 _TRIAL_PATTERNS = tuple(
     re.compile(rf"\b{_NUMBER}\s*[- ]?{unit}s?\b", re.I)
     for unit in ("day", "week", "month")
@@ -19,7 +19,7 @@ _TRIAL_PATTERNS = tuple(
 _WRITTEN_NUMBERS = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
     "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
-    "fourteen": 14, "thirty": 30,
+    "fourteen": 14, "fifteen": 15, "eighteen": 18, "thirty": 30,
 }
 
 
@@ -32,7 +32,7 @@ def extract_values(text: str, kind: ChangeKind) -> set[NormalizedValue]:
     elif kind == "promotion":
         for pattern in _PROMOTION_PATTERNS:
             results.update(NormalizedValue(kind, Decimal(match.group(1)), "percent") for match in pattern.finditer(text))
-    else:
+    elif kind in ("trial", "intro_apr"):
         multipliers = (Decimal(1), Decimal(7), Decimal(30))
         for pattern, multiplier in zip(_TRIAL_PATTERNS, multipliers):
             results.update(
@@ -43,6 +43,8 @@ def extract_values(text: str, kind: ChangeKind) -> set[NormalizedValue]:
                 )
                 for match in pattern.finditer(text)
             )
+    else:
+        raise ValueError(f"Unsupported change type: {kind}")
     return results
 
 

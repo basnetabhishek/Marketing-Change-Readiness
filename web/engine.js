@@ -19,7 +19,7 @@ const patterns = {
 const numberValue = (raw) => Number(NUMBER_WORDS[raw.toLowerCase()] ?? raw);
 
 export function extractValues(text, kind) {
-  if (!patterns[kind]) throw new Error(`Unsupported change type: ${kind}`);
+  if (!Object.hasOwn(patterns, kind)) throw new Error(`Unsupported change type: ${kind}`);
   const units = kind === "trial" || kind === "intro_apr" ? [1, 7, 30] : patterns[kind].map(() => 1);
   return patterns[kind].flatMap((pattern, index) => {
     pattern.lastIndex = 0;
@@ -38,10 +38,14 @@ export function parseAssets(raw) {
   });
 }
 
+export function normalizeChangeValue(value, kind, label = "old") {
+  const amounts = [...new Set(extractValues(value, kind).map(item => item.amount))];
+  if (amounts.length !== 1 || !Number.isFinite(amounts[0])) throw new Error(`Enter one recognizable ${label} ${kind} value.`);
+  return amounts[0];
+}
+
 export function scanAssets({ assets, product, plan, kind, oldValue }) {
-  const expected = extractValues(oldValue, kind);
-  if (expected.length !== 1) throw new Error(`Enter one recognizable old ${kind} value.`);
-  const target = expected[0].amount;
+  const target = normalizeChangeValue(oldValue, kind);
   const candidates = assets.flatMap((asset) => {
     const sameProduct = asset.product.toLowerCase() === product.trim().toLowerCase();
     const samePlan = !plan.trim() || !asset.plan || asset.plan.toLowerCase() === plan.trim().toLowerCase();

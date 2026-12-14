@@ -2,7 +2,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Literal
 
-ChangeKind = Literal["price", "promotion", "trial"]
+ChangeKind = Literal["price", "promotion", "trial", "intro_apr"]
 
 
 @dataclass(frozen=True)
