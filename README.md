@@ -67,6 +67,10 @@ The evaluation compares exact/keyword retrieval with scoped deterministic retrie
 
 Metrics are micro-averaged across change events; candidate count and review reduction are event averages. Labels are in `src/marketing_change_readiness/datasets/labels.json`, separate from the retrieval logic.
 
+### Optional live AI benchmark
+
+The separate [synthetic AI fixture](tests-js/fixtures/ai-evaluation.json) covers indirect claims, unaffected thresholds, ambiguous copy, duration paraphrases, and prompt injection. Run `node scripts/evaluate-ai.mjs` with a server-side `GROQ_API_KEY` set to make live model calls and report classification accuracy, review precision/recall, evidence validation failures, latency, and usage. Failed cases are reported rather than omitted. This is an exploratory benchmark with hand-labeled synthetic claims, not a representative production evaluation. It is not part of the deployment build and no live AI scores are claimed here.
+
 ## Run it
 
 Python 3.10 or newer is required for the evaluator. The web build requires Node.js 22 or newer and npm.
